@@ -283,21 +283,52 @@ func main() {
 	// 终端里长按字母键应当按键重复；macOS 默认弹变音符号选择器（长按 d 往终端
 	// 里塞 ď/ð 一类字符），在应用域禁用。
 	desktop.DisablePressAndHold()
-	notificationSvc := notifications.New()
-	notifycenter.Init(func(title, body string) error {
-		return notificationSvc.SendNotification(notifications.NotificationOptions{
-			Title: title, Body: body, ThreadID: "opskat",
+	// Linux 无会话总线（容器/CI）时 notifications 服务的 Startup 会因连不上
+	// D-Bus 失败，而服务 Startup 错误会中止整个应用启动——此时跳过注册，系统
+	// 通知降级为空操作（见 notifycenter.NotificationsAvailable 的说明）。
+	var notificationSvc *notifications.NotificationService
+	if notifycenter.NotificationsAvailable() {
+		notificationSvc = notifications.New()
+		notifycenter.Init(func(title, body string) error {
+			return notificationSvc.SendNotification(notifications.NotificationOptions{
+				Title: title, Body: body, ThreadID: "opskat",
+			})
 		})
-	})
-	// 点通知把主窗口带回前台;工作区窗口不在此列——通知正文不区分来源窗口。
-	notificationSvc.OnNotificationResponse(func(result notifications.NotificationResult) {
-		if result.Response.ActionIdentifier != notifications.DefaultActionIdentifier {
-			return
-		}
-		if w, ok := application.Get().Window.GetByName("main"); ok {
-			w.Focus()
-		}
-	})
+		// 点通知把主窗口带回前台;工作区窗口不在此列——通知正文不区分来源窗口。
+		notificationSvc.OnNotificationResponse(func(result notifications.NotificationResult) {
+			if result.Response.ActionIdentifier != notifications.DefaultActionIdentifier {
+				return
+			}
+			if w, ok := application.Get().Window.GetByName("main"); ok {
+				w.Focus()
+			}
+		})
+	} else {
+		logger.Default().Warn("system notifications unavailable (no session bus); disabled")
+	}
+
+	services := []application.Service{
+		application.NewService(sys),
+		application.NewService(sshB),
+		application.NewService(queryB),
+		application.NewService(redisB),
+		application.NewService(rdpB),
+		application.NewService(etcdB),
+		application.NewService(kafkaB),
+		application.NewService(k8sB),
+		application.NewService(serialB),
+		application.NewService(localB),
+		application.NewService(vncB),
+		application.NewService(aiB),
+		application.NewService(opsctlB),
+		application.NewService(customtypeB),
+		application.NewService(extB),
+		application.NewService(extEditB),
+		application.NewService(ossB),
+	}
+	if notificationSvc != nil {
+		services = append(services, application.NewService(notificationSvc))
+	}
 
 	appOptions := application.Options{
 		Transport: verificationTransport,
@@ -306,26 +337,7 @@ func main() {
 			Handler:    opsctl.NewExtensionAssetHandler(filepath.Join(dataDir, "extensions"), application.AssetFileServerFS(assets)),
 			Middleware: desktop.NoCacheAssets,
 		},
-		Services: []application.Service{
-			application.NewService(notificationSvc),
-			application.NewService(sys),
-			application.NewService(sshB),
-			application.NewService(queryB),
-			application.NewService(redisB),
-			application.NewService(rdpB),
-			application.NewService(etcdB),
-			application.NewService(kafkaB),
-			application.NewService(k8sB),
-			application.NewService(serialB),
-			application.NewService(localB),
-			application.NewService(vncB),
-			application.NewService(aiB),
-			application.NewService(opsctlB),
-			application.NewService(customtypeB),
-			application.NewService(extB),
-			application.NewService(extEditB),
-			application.NewService(ossB),
-		},
+		Services: services,
 		OnShutdown: func() {
 			cancelApp() // 解除所有 wait loop
 			// socket Stop 只做监听器/连接断开且不等待，先同步执行以保证在返回
