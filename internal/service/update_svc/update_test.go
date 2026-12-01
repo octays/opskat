@@ -165,23 +165,28 @@ func TestDescribeAPIErrorCarriesGitHubReason(t *testing.T) {
 
 		convey.Convey("限流响应带 message 与重置提示", func() {
 			reset := strconv.FormatInt(time.Now().Add(40*time.Minute).Unix(), 10)
-			err := describeAPIError(makeResp(http.StatusForbidden,
-				`{"message":"API rate limit exceeded for 1.2.3.4."}`, reset, "0"))
+			resp := makeResp(http.StatusForbidden,
+				`{"message":"API rate limit exceeded for 1.2.3.4."}`, reset, "0")
+			defer resp.Body.Close() //nolint:errcheck // bodyclose 要求关闭；NopCloser 的 Close 恒返回 nil
+			err := describeAPIError(resp)
 			assert.ErrorContains(t, err, "status 403")
 			assert.ErrorContains(t, err, "API rate limit exceeded")
 			assert.ErrorContains(t, err, "rate limit resets in")
 		})
 
 		convey.Convey("非限流错误只带 message", func() {
-			err := describeAPIError(makeResp(http.StatusNotFound,
-				`{"message":"Not Found"}`, "", ""))
+			resp := makeResp(http.StatusNotFound, `{"message":"Not Found"}`, "", "")
+			defer resp.Body.Close() //nolint:errcheck // 同上
+			err := describeAPIError(resp)
 			assert.ErrorContains(t, err, "status 404")
 			assert.ErrorContains(t, err, "Not Found")
 			assert.NotContains(t, err.Error(), "rate limit resets")
 		})
 
 		convey.Convey("无 JSON 体的响应退回纯状态码", func() {
-			err := describeAPIError(makeResp(http.StatusBadGateway, "upstream down", "", ""))
+			resp := makeResp(http.StatusBadGateway, "upstream down", "", "")
+			defer resp.Body.Close() //nolint:errcheck // 同上
+			err := describeAPIError(resp)
 			assert.ErrorContains(t, err, "status 502")
 		})
 	})

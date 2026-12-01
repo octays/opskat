@@ -74,10 +74,14 @@ func (a *AI) SetSerialManager(mgr *serial_svc.Manager) { a.serialMgr = mgr }
 // SetExtensionService 由 main.go 注入 extension_svc，供 SendAIMessage 注入 SKILL.md。
 func (a *AI) SetExtensionService(svc *extension_svc.Service) { a.extSvc = svc }
 
-// New 构造 ai binder。
+// New 构造 ai binder。ctx 先以 appCtx 兜底：binder 方法经 dev bridge（e2e）可能在
+// Wails Startup 给 a.ctx 赋值之前就抵达，nil parent 会让第一个调用直接 panic
+// （"cannot create context from nil parent"）；appCtx 是同一个应用生命期的合法父
+// 上下文，Startup 后再换成 wails ctx。
 func New(appCtx context.Context, lang LangProvider, pool *sshpool.Pool) *AI {
 	return &AI{
 		appCtx:         appCtx,
+		ctx:            appCtx,
 		lang:           lang,
 		pool:           pool,
 		docGate:        tool.NewDocGate(),

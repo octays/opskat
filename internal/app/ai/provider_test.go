@@ -93,6 +93,38 @@ func TestAIProviderQueriesReturnAPIKeyDecryptionErrors(t *testing.T) {
 	})
 }
 
+// Wails Startup 之前，dev bridge（e2e 的 ensureAIProvider）就能抵达 binder 方法：
+// New 构造出的 AI 在 a.ctx 尚未由 Startup 赋值时被调用，不得以 nil ctx panic
+// （"cannot create context from nil parent"，CI e2e 的开机竞态）。
+func TestBinderCallBeforeStartupDoesNotPanicOnNilCtx(t *testing.T) {
+	oldRepo := ai_provider_repo.AIProvider()
+	oldCredentialSvc := credential_svc.Default()
+	t.Cleanup(func() {
+		ai_provider_repo.RegisterAIProvider(oldRepo)
+		credential_svc.SetDefault(oldCredentialSvc)
+	})
+	credential_svc.SetDefault(credential_svc.New("provider-test", make([]byte, 16)))
+
+	ctrl := gomock.NewController(t)
+	repo := mock_ai_provider_repo.NewMockAIProviderRepo(ctrl)
+	ai_provider_repo.RegisterAIProvider(repo)
+	repo.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, p *ai_provider_entity.AIProvider) error {
+			p.ID = 9
+			return nil
+		})
+
+	a := New(context.Background(), providerTestLang{}, nil) // 刻意不调用 Startup
+	assert.NotPanics(t, func() {
+		info, err := a.CreateAIProvider(AIProviderInput{
+			Name: "pre-startup", Type: "openai", APIBase: "http://localhost", Model: "m",
+		})
+		require.NoError(t, err)
+		require.NotNil(t, info)
+		require.Equal(t, int64(9), info.ID)
+	})
+}
+
 func TestGetActiveAIProviderReturnsLookupErrors(t *testing.T) {
 	oldRepo := ai_provider_repo.AIProvider()
 	t.Cleanup(func() { ai_provider_repo.RegisterAIProvider(oldRepo) })

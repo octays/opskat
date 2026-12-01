@@ -110,6 +110,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
+      - name: Install native build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
       - name: Cache Wails CLI
         uses: actions/cache@v5
         with:
@@ -117,8 +119,6 @@ jobs:
           key: wails-cli-${{ runner.os }}-v3.0.0
       - name: Install Wails CLI
         run: command -v wails3 || go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
-      - name: Install native build dependencies
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
       - name: Create frontend dist placeholder
         run: mkdir -p frontend/dist && touch frontend/dist/.gitkeep
       - name: Generate Wails bindings
