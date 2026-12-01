@@ -31,7 +31,7 @@ func bustCacheOnUpgrade(cacheDir string) {
 		return
 	}
 	marker := filepath.Join(cacheDir, "opskat-build")
-	if current, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(current)) == build {
+	if current, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(current)) == build { //nolint:gosec // marker 由受控的 cacheDir 拼出
 		return
 	}
 	if err := os.RemoveAll(cacheDir); err != nil && !os.IsNotExist(err) {

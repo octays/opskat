@@ -3,6 +3,8 @@ package notifycenter
 import (
 	"context"
 	"testing"
+
+	"github.com/octays/opskat/internal/pkg/transfer"
 )
 
 // 后台(focusedWindows==0)且已注入发送函数时,通知发出;前台时不发。
@@ -57,7 +59,7 @@ func TestTransferFinishedNotifiesDoneAndErrorOnly(t *testing.T) {
 
 	TransferFinished(context.Background(), "done", "report.tar.gz")
 	TransferFinished(context.Background(), "error", "backup.sql")
-	TransferFinished(context.Background(), "cancelled", "movie.mp4")
+	TransferFinished(context.Background(), transfer.StatusCancelled, "movie.mp4")
 	TransferFinished(context.Background(), "progress", "weird.mid")
 
 	want := []string{"传输完成/report.tar.gz", "传输失败/backup.sql"}

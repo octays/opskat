@@ -548,14 +548,6 @@ func permanentRedirectEndpoint(err error) (endpoint string, ok bool) {
 	return "", false
 }
 
-func describeS3Error(body io.Reader) string {
-	data, err := io.ReadAll(io.LimitReader(body, 4096))
-	if err != nil {
-		return "no error body"
-	}
-	return describeS3ErrorBytes(data)
-}
-
 func describeS3ErrorBytes(data []byte) string {
 	if len(data) == 0 {
 		return "no error body"

@@ -3,10 +3,11 @@ package oss_svc
 import (
 	"context"
 	"fmt"
-	"github.com/minio/minio-go/v7"
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/minio/minio-go/v7"
 
 	"github.com/octays/opskat/internal/connpool"
 	"github.com/octays/opskat/internal/model/entity/asset_entity"
