@@ -64,7 +64,7 @@ Commit messages may be written in Chinese or English — the emoji-first rule is
 
 ## Pull Requests
 
-1. **Fork** the repository on GitHub (the "Fork" button on [opskat/opskat](https://github.com/octays/opskat)), then clone your fork:
+1. **Fork** the repository on GitHub (the "Fork" button on [octays/opskat](https://github.com/octays/opskat)), then clone your fork:
 
    ```bash
    git clone https://github.com/<your-username>/opskat.git
