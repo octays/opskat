@@ -181,7 +181,9 @@ FILE_VERSION ?= v$(VERSION)
 PACKAGE_DIR ?= build/release
 # ad-hoc 签名；正式发布置为 "Developer ID Application: ..."
 SIGNING_IDENTITY ?= -
-GH_REPO ?= $(shell git remote get-url origin 2>/dev/null | sed -E 's#.*[:/]([^/]+/[^/.]+)(\.git)?$$#\1#')
+# sed 分隔符不能用 '#'：make 的注释符在 $(shell) 内同样生效，会把行截断成
+# unterminated call，GH_REPO 被展开时（release-publish 的 gh 行）才报错。
+GH_REPO ?= $(shell git remote get-url origin 2>/dev/null | sed -E 's,.*[:/]([^/]+/[^/.]+)(\.git)?$$,\1,')
 PLATFORMS ?= darwin-arm64 darwin-amd64
 
 package: package-clean
