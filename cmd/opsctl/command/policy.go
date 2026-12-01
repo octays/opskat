@@ -308,7 +308,7 @@ func cmdPolicyWrite(ctx context.Context, side permission.RuleSide, args []string
 		return 1
 	}
 
-	if err := writePermanentRules(ctx, side, targets); err != nil {
+	if err := writePermanentRules(ctx, side, targets, nil); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		return 1
 	}
@@ -332,7 +332,13 @@ func refusePolicyWrite(ctx context.Context, name string) int {
 // 与显式 opsctl policy allow/deny 共用）。顺序：service 计划（落点 + 遮蔽检测）→
 // 回显与二次确认 → service 一次事务内的读-改-写 → 审计。CLI 只解析、渲染与确认，
 // 落点/遮蔽/持久化业务在 policy_rule_svc，任何一步失败都不落任何改动。
-func writePermanentRules(ctx context.Context, side permission.RuleSide, targets []policy_rule_svc.Target) error {
+//
+// preApproved 非 nil 时是终端审批提示已展示给人、且人已用 [p] 永久允许确认过的主体
+// （= targets.Patterns）：没有任何一条落点比主体更宽（Broader）时跳过回显与二次确认
+// （决策 12 防的是静默放宽，没有放宽就没有要确认的新信息，再问一遍只是重复）；任何
+// 一条落点更宽，照常回显确认。显式 opsctl policy allow/deny 没有 prior 确认，传
+// nil，保持一律回显确认。
+func writePermanentRules(ctx context.Context, side permission.RuleSide, targets []policy_rule_svc.Target, preApproved []string) error {
 	log := logger.Ctx(ctx)
 	log.Info("opsctl policy rule write started",
 		zap.String("side", ruleSideName(side)), zap.Int("targets", len(targets)))
@@ -364,7 +370,7 @@ func writePermanentRules(ctx context.Context, side permission.RuleSide, targets 
 		return shadowRefusal(ctx, plan.Target, plan.Shadow)
 	}
 
-	if !confirmRuleWrite(ctx, side, plans) {
+	if !landedPreApproved(plans, preApproved) && !confirmRuleWrite(ctx, side, plans) {
 		log.Info("opsctl policy rule write declined at confirmation",
 			zap.String("side", ruleSideName(side)), zap.Int("targets", len(targets)))
 		return errors.New("declined: nothing written")
@@ -446,6 +452,26 @@ type landedEcho struct {
 	label     string
 	canonical string
 	landed    []permission.LandedRule
+}
+
+// landedPreApproved 报告这次写入是否已被人确认过：preApproved 是终端审批提示已展示、
+// 人已用 [p] 选择永久允许的主体（调用方契约：targets.Patterns 就是这批主体，plans 是
+// 它们经落点得出的计划）。落点自己声明"规则比请求的主体更宽"时标 Broader（database/
+// mongo 落类型级、kafka 丢 flag 都标）；只要没有一条落点带它，写入的范围就不超出人
+// 看到的——落点把 pattern 变形但不放宽的（cp 的方向前缀）同样已被人看到。preApproved
+// 为空（显式 opsctl policy allow/deny，未经终端确认）恒为 false——一律回显二次确认。
+func landedPreApproved(plans []policy_rule_svc.PlannedRules, preApproved []string) bool {
+	if len(preApproved) == 0 {
+		return false
+	}
+	for _, plan := range plans {
+		for _, l := range plan.Landed {
+			if l.Broader {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // askRuleConfirm 打印 prompt 并读一行；y/yes 之外（含空输入与 EOF）一律不写。
@@ -553,7 +579,9 @@ func writeAllowAlwaysRuleImpl(ctx context.Context, assetID int64, approvalType s
 		return fmt.Errorf("asset %q (type %s) has no permanent-rule support", asset.Name, asset.Type)
 	}
 	targets := []policy_rule_svc.Target{{Asset: asset, Canonical: asset.Type, Patterns: patterns}}
-	return writePermanentRules(ctx, permission.RuleAllow, targets)
+	// patterns 是终端提示展示且人已确认永久允许的主体，作为 preApproved 传入：
+	// 落点与它们一致时不再二次确认，更宽时照常回显确认。
+	return writePermanentRules(ctx, permission.RuleAllow, targets, patterns)
 }
 
 func init() {

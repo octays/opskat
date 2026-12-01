@@ -108,7 +108,7 @@ func writeTerminalApprovalRule(ctx context.Context, req approval.ApprovalRequest
 			return err
 		}
 		return writePermanentRules(ctx, permission.RuleAllow,
-			[]policy_rule_svc.Target{{Asset: asset, Canonical: face, Patterns: patterns}})
+			[]policy_rule_svc.Target{{Asset: asset, Canonical: face, Patterns: patterns}}, patterns)
 	}
 	return writeAllowAlwaysRule(ctx, req.AssetID, face, patterns)
 }
@@ -142,6 +142,12 @@ func runTTYApproval(ctx context.Context, req approval.ApprovalRequest, in io.Rea
 			log.Error("opsctl terminal approval failed", zap.Error(err))
 			return denyTTYApproval(matched, req.SessionID), fmt.Errorf("allow always failed: %w", err)
 		}
+		// 落点没有比已批准主体更宽时写入路径不再回显二次确认（writePermanentRules
+		// 的 preApproved），这里以一行回执交代写了什么；落点更宽时上方回显块已列出
+		// 实际规则，回执按请求主体陈述不会更宽。
+		fmt.Fprintln(out, policy.PolicyFmt(ctx, //nolint:errcheck // 终端呈现尽力而为
+			"permanent rule written: allow %s",
+			"已写入永久规则：allow %s", strings.Join(patterns, ", ")))
 		log.Info("opsctl terminal approval completed", zap.Bool("approved", true), zap.String("decision", "allow always"))
 	case ttyAllowOnce:
 		log.Info("opsctl terminal approval completed", zap.Bool("approved", true), zap.String("decision", "allow once"))

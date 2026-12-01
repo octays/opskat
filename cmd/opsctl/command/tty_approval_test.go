@@ -7,9 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"go.uber.org/mock/gomock"
+
 	"github.com/octays/opskat/internal/ai/aictx"
 	"github.com/octays/opskat/internal/ai/permission"
 	"github.com/octays/opskat/internal/approval"
+	"github.com/octays/opskat/internal/model/entity/asset_entity"
 
 	. "github.com/smartystreets/goconvey/convey"
 )
@@ -256,6 +259,7 @@ func TestRunTTYApprovalCpDirectionAllowAlways(t *testing.T) {
 	Convey("cp 的终端永久允许按 CheckType 方向落 cp:read:/cp:write: 规则", t, func() {
 		env := newPolicyTestEnv(t)
 		env.expectSSHAsset(t, 5, "web-01", nil)
+		env.confirmIn = strings.NewReader("") // EOF：方向前缀不放宽主体，不得再问第二遍
 
 		var out bytes.Buffer
 		res, err := runTTYApproval(env.ctx, approval.ApprovalRequest{
@@ -271,6 +275,86 @@ func TestRunTTYApprovalCpDirectionAllowAlways(t *testing.T) {
 		So(perr, ShouldBeNil)
 		So(p.AllowList, ShouldContain, "cp:read:/etc/app/config.yml")
 		So(p.AllowList, ShouldNotContain, "/etc/app/config.yml")
+		So(env.stderrBuf.String(), ShouldNotContainSubstring, "write these rules")
+	})
+}
+
+// 终端“永久允许”的确认只做一次：提示已把主体原样展示给人、人已用 [p] 选择永久允许，
+// 落点与这些主体完全一致（不更宽、不变形）时，写入路径不得再回显“将要写入的规则”
+// 并问第二遍 [y/N]。二次确认的输入源给 EOF——若仍被询问，EOF 会判为不写、规则落
+// 不了库，断言随之失败；写入结果由一行回执交代。
+func TestRunTTYApprovalAllowAlwaysSkipsConfirmWhenExact(t *testing.T) {
+	Convey("落点与已批准主体一致：单次确认，规则直接写入并有一行回执", t, func() {
+		env := newPolicyTestEnv(t)
+		env.expectSSHAsset(t, 5, "web-01", nil)
+		env.confirmIn = strings.NewReader("") // EOF：任何二次确认都会被判为不写
+
+		var out bytes.Buffer
+		res, err := runTTYApproval(env.ctx, approval.ApprovalRequest{
+			Type: "exec", AssetID: 5, AssetName: "web-01",
+			Command: "systemctl restart nginx", SessionID: "sess-tty",
+		}, strings.NewReader("p\n"), &out)
+
+		So(err, ShouldBeNil)
+		So(res.Decision, ShouldEqual, aictx.Allow)
+		So(res.DecisionSource, ShouldEqual, aictx.SourceUserAllow)
+		So(env.updates, ShouldHaveLength, 1)
+		p, perr := env.updates[0].GetCommandPolicy()
+		So(perr, ShouldBeNil)
+		So(p.AllowList, ShouldContain, "systemctl restart nginx")
+		So(env.stderrBuf.String(), ShouldNotContainSubstring, "rules to be written")
+		So(env.stderrBuf.String(), ShouldNotContainSubstring, "write these rules")
+		So(out.String(), ShouldContainSubstring, "permanent rule written")
+	})
+}
+
+// 落点比已批准主体更宽（database 只能落语句类型）时，人没有为这个更宽的范围点过头：
+// 必须照旧回显（带更宽标注）并二次确认，拒绝则什么都不写（决策 12）。
+func TestRunTTYApprovalAllowAlwaysStillConfirmsBroaderLanding(t *testing.T) {
+	Convey("更宽落点：仍回显并二次确认，拒绝则不写", t, func() {
+		env := newPolicyTestEnv(t)
+		asset := &asset_entity.Asset{ID: 6, Name: "db-01", Type: asset_entity.AssetTypeDatabase}
+		env.assetRepo.EXPECT().Find(gomock.Any(), int64(6)).Return(asset, nil).AnyTimes()
+		env.assetRepo.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, a *asset_entity.Asset) error {
+				env.updates = append(env.updates, a)
+				return nil
+			}).AnyTimes()
+		env.confirmIn = strings.NewReader("n\n")
+
+		req := approval.ApprovalRequest{
+			Type: "sql", AssetID: 6, AssetName: "db-01",
+			Command: "SELECT * FROM users", SessionID: "sess-tty",
+		}
+		var out bytes.Buffer
+		res, err := runTTYApproval(env.ctx, req, strings.NewReader("p\n"), &out)
+
+		So(err, ShouldNotBeNil)
+		So(res.Decision, ShouldEqual, aictx.Deny)
+		So(env.updates, ShouldHaveLength, 0)
+		So(env.stderrBuf.String(), ShouldContainSubstring, "rules to be written")
+		So(env.stderrBuf.String(), ShouldContainSubstring, policyBroaderMark)
+
+		Convey("确认后写入类型级规则", func() {
+			env2 := newPolicyTestEnv(t)
+			a2 := &asset_entity.Asset{ID: 6, Name: "db-01", Type: asset_entity.AssetTypeDatabase}
+			env2.assetRepo.EXPECT().Find(gomock.Any(), int64(6)).Return(a2, nil).AnyTimes()
+			env2.assetRepo.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, a *asset_entity.Asset) error {
+					env2.updates = append(env2.updates, a)
+					return nil
+				}).AnyTimes()
+			env2.confirmIn = strings.NewReader("y\n")
+
+			var out2 bytes.Buffer
+			res2, err2 := runTTYApproval(env2.ctx, req, strings.NewReader("p\n"), &out2)
+			So(err2, ShouldBeNil)
+			So(res2.Decision, ShouldEqual, aictx.Allow)
+			So(env2.updates, ShouldHaveLength, 1)
+			q, qerr := env2.updates[0].GetQueryPolicy()
+			So(qerr, ShouldBeNil)
+			So(q.AllowTypes, ShouldContain, "SELECT")
+		})
 	})
 }
 
