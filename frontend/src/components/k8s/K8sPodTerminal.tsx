@@ -39,6 +39,7 @@ export function K8sPodTerminal({ assetId, namespace, podName, containers, active
   const wrapperRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const sessionRef = useRef("");
 
   const fontSize = useTerminalThemeStore((s) => s.fontSize);
   const scrollback = useTerminalThemeStore((s) => s.scrollback);
@@ -55,7 +56,9 @@ export function K8sPodTerminal({ assetId, namespace, podName, containers, active
     return theme ? toXtermTheme(theme) : undefined;
   }, [selectedThemeId, customThemes, resolved]);
 
-  // 终端实例与主题/字号联动（不重建会话）。
+  // 终端实例与主题/字号联动（不重建会话）。ResizeObserver 让终端随面板尺寸
+  // 自适应（窗口变化、侧栏开合、tab 布局调整都会改变容器大小），尺寸稳定后
+  // 通知后端 resize——与 SSH 终端同一套策略（50ms 防抖）。
   useEffect(() => {
     if (!wrapperRef.current) return;
     const term = new XTerminal({ fontSize, scrollback, theme: xtermTheme, cursorBlink: true });
@@ -69,16 +72,25 @@ export function K8sPodTerminal({ assetId, namespace, podName, containers, active
     } catch {
       /* 布局未就绪时 fit 可能抛错，首帧后 observer 会再补一次 */
     }
-    const onResize = () => {
-      try {
-        fit.fit();
-      } catch {
-        /* 同上 */
-      }
-    };
-    window.addEventListener("resize", onResize);
+    let resizeTimer = 0;
+    const observer = new ResizeObserver(() => {
+      clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        try {
+          fit.fit();
+        } catch {
+          return;
+        }
+        const dims = fit.proposeDimensions();
+        if (dims && dims.cols > 0 && dims.rows > 0 && sessionRef.current) {
+          ResizeK8sPodTerminal(sessionRef.current, dims.cols, dims.rows).catch(() => undefined);
+        }
+      }, 50);
+    });
+    observer.observe(wrapperRef.current);
     return () => {
-      window.removeEventListener("resize", onResize);
+      clearTimeout(resizeTimer);
+      observer.disconnect();
       term.dispose();
       termRef.current = null;
     };
@@ -93,6 +105,7 @@ export function K8sPodTerminal({ assetId, namespace, podName, containers, active
     term.write(`\x1b[90m${t("asset.k8sConnectingContainer", { container })}...\x1b[0m\r\n`);
 
     let sessionID = "";
+    sessionRef.current = "";
     let alive = true;
     const cols = term.cols;
     const rows = term.rows;
@@ -105,6 +118,7 @@ export function K8sPodTerminal({ assetId, namespace, podName, containers, active
           return;
         }
         sessionID = id;
+        sessionRef.current = id;
         term.reset();
         EventsOn(`k8s:terminal:${id}`, (data: string) => {
           term.write(base64ToBytes(data));

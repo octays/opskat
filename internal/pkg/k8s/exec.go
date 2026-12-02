@@ -77,13 +77,16 @@ func ExecStream(ctx context.Context, kubeconfig, namespace, pod, container strin
 	})
 }
 
-// StartTerminal 打开容器内交互式终端（/bin/sh，TTY），返回可写会话。输出经
-// onOutput 回调原始字节；会话结束（退出/断连）时 onClosed 携带原因。
-// 不做 kubectl 的 bash→sh 兜底链：逐个尝试要多一次往返且首个失败错误不直观；
-// /bin/sh 几乎所有镜像都有（alpine 亦然），需要 bash 的用户在会话里自行再起。
+// StartTerminal 打开容器内交互式终端（Rancher 同款引导：bash 优先、退回 sh，
+// TERM=xterm-256color），返回可写会话。输出经 onOutput 回调原始字节；会话结束
+// （退出/断连）时 onClosed 携带原因。
 func StartTerminal(kubeconfig, namespace, pod, container string, cols, rows uint16,
 	onOutput func([]byte), onClosed func(err error), opts ...ClientOption) (*TerminalSession, error) {
-	executor, err := buildExecutor(kubeconfig, namespace, pod, container, []string{"/bin/sh"}, true, opts...)
+	// Rancher 同款引导：优先 bash（有 script 时经 script -q -c 包一层保证 pty 语义），
+	// 退回 /bin/sh；TERM=xterm-256color 让 vim/htop 等全彩程序正常渲染。
+	executor, err := buildExecutor(kubeconfig, namespace, pod, container, []string{"/bin/sh", "-c",
+		`TERM=xterm-256color; export TERM; [ -x /bin/bash ] && ([ -x /usr/bin/script ] && /usr/bin/script -q -c "/bin/bash" /dev/null || exec /bin/bash) || exec /bin/sh`,
+	}, true, opts...)
 	if err != nil {
 		return nil, err
 	}

@@ -1910,9 +1910,11 @@ func (s *System) startAutoUpdateCheck() {
 	}()
 }
 
-// GetAppVersion 返回当前应用版本
+// GetAppVersion 返回当前应用版本。CI 的 ldflags 用 tag 名（带 v 前缀）注入，
+// 本地构建不带——这里统一剥掉前导 v，显示层不再出现 "v1.16.3"/"Vv1.16.3" 混用；
+// 更新比较侧（appversion/update_svc）本就 TrimPrefix 容错，不受影响。
 func (s *System) GetAppVersion() string {
-	v := configs.Version
+	v := strings.TrimPrefix(configs.Version, "v")
 	if c := buildinfo.ShortCommitID(); c != "" {
 		v += " (" + c + ")"
 	}
