@@ -81,7 +81,9 @@ func GetClusterInfo(ctx context.Context, kubeconfig string, opts ...ClientOption
 		return nil, err
 	}
 
-	info := &ClusterInfo{}
+	// Nodes/Namespaces 初始化为空切片：受限 RBAC（403 降级）或空集群时序列化成
+	// [] 而不是 null——前端直接读 .length/.map，null 会让集群页抛错。
+	info := &ClusterInfo{Nodes: []NodeInfo{}, Namespaces: []NamespaceInfo{}}
 
 	serverVersion, err := clientset.Discovery().ServerVersion()
 	if err != nil {
@@ -715,6 +717,8 @@ func GetPodDetail(ctx context.Context, kubeconfig, namespace, podName string, op
 	eventsRestricted := false
 	if _, degraded := restrictedNote("events", eventsErr); degraded {
 		eventsRestricted = true
+		// 403 降级：空切片而非 null——前端事件表格直接读 .length。
+		events = []EventDetail{}
 	}
 
 	jsonBytes, err := json.Marshal(&pod)
