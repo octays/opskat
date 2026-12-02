@@ -66,4 +66,50 @@ describe("PanelSidebar", () => {
     expect(screen.getByRole("button", { name: "act" })).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
+
+  it("hides the sidebar via the header button and restores it with the saved width", () => {
+    render(
+      <PanelSidebar panelType="k8s" title="Cluster">
+        body
+      </PanelSidebar>
+    );
+    const before = screen.getByTestId("k8s-sidebar");
+    const width = before.style.width;
+    expect(screen.getByText("body")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "panel.hideSidebar" }));
+
+    expect(screen.queryByTestId("k8s-sidebar")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("k8s-sidebar-resize")).not.toBeInTheDocument();
+    expect(screen.queryByText("body")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "panel.showSidebar" }));
+
+    expect(screen.getByTestId("k8s-sidebar")).toHaveStyle({ width });
+    expect(screen.getByText("body")).toBeInTheDocument();
+  });
+
+  it("keeps the sidebar hidden across remounts, per panel type", () => {
+    const { unmount } = render(
+      <PanelSidebar panelType="k8s" title="Cluster">
+        body
+      </PanelSidebar>
+    );
+    fireEvent.click(screen.getByRole("button", { name: "panel.hideSidebar" }));
+    unmount();
+
+    render(
+      <PanelSidebar panelType="k8s" title="Cluster">
+        body
+      </PanelSidebar>
+    );
+    expect(screen.queryByTestId("k8s-sidebar")).not.toBeInTheDocument();
+
+    render(
+      <PanelSidebar panelType="redis" title="Keys">
+        body
+      </PanelSidebar>
+    );
+    expect(screen.getByTestId("redis-sidebar")).toBeInTheDocument();
+  });
 });
