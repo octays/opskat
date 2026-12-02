@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -79,4 +80,73 @@ func TestGetPodDetailRestrictedEventsSerializeAsEmptyArray(t *testing.T) {
 	data, err := json.Marshal(detail)
 	require.NoError(t, err)
 	require.False(t, strings.Contains(string(data), `"events":null`), "events 不能序列化成 null")
+}
+
+// 集群级 list namespaces 被 403，但身份在部分命名空间内有权限：以 kubeconfig
+// context 命名空间与调用方提示（资产配置的命名空间）为候选，逐个经
+// SelfSubjectAccessReview（list pods）验证——有权限的命名空间要出现在列表里，
+// 而不是整组消失；SSAR 本身失败时不排除候选（验证不了 ≠ 没权限）。
+func TestGetClusterInfoDiscoversAccessibleNamespacesWhenListForbidden(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/version":
+			_, _ = w.Write([]byte(`{"gitVersion":"v1.31.5+k3s1","platform":"linux/amd64"}`))
+		case "/api/v1/nodes":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"kind":"Status","status":"Failure","reason":"Forbidden","code":403,"message":"nodes is forbidden"}`))
+		case "/api/v1/namespaces":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"kind":"Status","status":"Failure","reason":"Forbidden","code":403,"message":"namespaces is forbidden"}`))
+		case "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews":
+			var review struct {
+				Spec struct {
+					ResourceAttributes struct {
+						Namespace string `json:"namespace"`
+					} `json:"resourceAttributes"`
+				} `json:"spec"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&review)
+			switch review.Spec.ResourceAttributes.Namespace {
+			case "team-allowed":
+				_, _ = w.Write([]byte(`{"status":{"allowed":true}}`))
+			case "team-denied":
+				_, _ = w.Write([]byte(`{"status":{"allowed":false}}`))
+			default: // "team-unknown"：SSAR 出错，不应据此排除
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"kind":"Status","status":"Failure","code":500,"message":"sse error"}`))
+			}
+		default:
+			t.Logf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	// context 默认命名空间 team-allowed；资产提示 team-denied / team-unknown。
+	kubeconfig := "apiVersion: v1\nkind: Config\nclusters:\n- name: test\n  cluster:\n    server: " + srv.URL + "\ncontexts:\n- name: test\n  context:\n    cluster: test\n    user: test\n    namespace: team-allowed\ncurrent-context: test\nusers:\n- name: test\n  user: {}\n"
+
+	info, err := GetClusterInfo(context.Background(), kubeconfig,
+		WithNamespaceHint("team-denied"), WithNamespaceHint("team-unknown"))
+	require.NoError(t, err)
+
+	require.Contains(t, info.Restricted, "namespaces")
+	require.Contains(t, info.Restricted, "nodes")
+	names := make([]string, 0, len(info.Namespaces))
+	for _, ns := range info.Namespaces {
+		names = append(names, ns.Name)
+	}
+	require.Contains(t, names, "team-allowed", "context 命名空间有权限，必须展示")
+	require.Contains(t, names, "team-unknown", "SSAR 失败的候选不排除")
+	require.NotContains(t, names, "team-denied", "SSAR 明确拒绝的候选不展示")
+}
+
+// SA token（JWT）里的命名空间是受限身份最可靠的线索：能解出来就要作为候选。
+func TestServiceAccountNamespaceFromKubeconfigToken(t *testing.T) {
+	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"kubernetes.io":{"serviceaccount":{"namespace":"sa-ns"}}}`))
+	token := "header." + claims + ".signature"
+	kubeconfig := "apiVersion: v1\nkind: Config\nclusters:\n- name: test\n  cluster:\n    server: http://x\ncontexts:\n- name: test\n  context:\n    cluster: test\n    user: test\ncurrent-context: test\nusers:\n- name: test\n  user:\n    token: " + token + "\n"
+	require.Equal(t, "sa-ns", serviceAccountNamespace(kubeconfig, ""))
+
+	require.Equal(t, "", serviceAccountNamespace("apiVersion: v1\nkind: Config\nclusters:\n- name: test\n  cluster:\n    server: http://x\ncontexts:\n- name: test\n  context:\n    cluster: test\n    user: test\ncurrent-context: test\nusers:\n- name: test\n  user: {}\n", ""), "无 token 解不出命名空间")
 }

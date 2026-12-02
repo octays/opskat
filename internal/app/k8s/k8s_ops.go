@@ -30,6 +30,9 @@ import (
 type k8sCallContext struct {
 	kubeconfig string
 	opts       []k8spkg.ClientOption
+	// namespace 是资产配置的默认命名空间：集群级 list namespaces 被 RBAC 拒绝
+	// 时作为候选线索传给 GetClusterInfo。
+	namespace string
 }
 
 // loadK8sCall 校验资产、解析 K8S 配置、解密 kubeconfig、构造 ClientOption。
@@ -63,6 +66,7 @@ func (k *K8s) loadK8sCall(ctx context.Context, assetID int64) (*k8sCallContext, 
 	return &k8sCallContext{
 		kubeconfig: kubeconfig,
 		opts:       opts,
+		namespace:  cfg.Namespace,
 	}, nil
 }
 
@@ -89,7 +93,8 @@ func (k *K8s) runK8sCall(assetID int64, label string, fn func(ctx context.Contex
 
 func (k *K8s) GetK8sClusterInfo(assetID int64) (string, error) {
 	return k.runK8sCall(assetID, "get K8S cluster info", func(ctx context.Context, c *k8sCallContext) (any, error) {
-		return k8spkg.GetClusterInfo(ctx, c.kubeconfig, c.opts...)
+		// 资产配置的命名空间作为降级发现的候选之一（受限 RBAC 场景）。
+		return k8spkg.GetClusterInfo(ctx, c.kubeconfig, append(c.opts, k8spkg.WithNamespaceHint(c.namespace))...)
 	})
 }
 

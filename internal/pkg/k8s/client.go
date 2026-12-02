@@ -9,8 +9,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -52,9 +54,10 @@ type ClusterInfo struct {
 type ClientOption func(*clientOptions)
 
 type clientOptions struct {
-	dial        func(ctx context.Context, network, address string) (net.Conn, error)
-	contextName string
-	timeout     *time.Duration
+	dial           func(ctx context.Context, network, address string) (net.Conn, error)
+	contextName    string
+	timeout        *time.Duration
+	namespaceHints []string
 }
 
 func WithDial(dial func(ctx context.Context, network, address string) (net.Conn, error)) ClientOption {
@@ -72,6 +75,17 @@ func WithContext(contextName string) ClientOption {
 func WithTimeout(timeout time.Duration) ClientOption {
 	return func(opts *clientOptions) {
 		opts.timeout = &timeout
+	}
+}
+
+// WithNamespaceHint 追加一个命名空间候选：集群级 list namespaces 被 RBAC 拒绝时，
+// GetClusterInfo 用这些候选（外加 kubeconfig context / SA token 自带的命名空间）
+// 逐个经 SelfSubjectAccessReview 验证，把有权限的展示出来。
+func WithNamespaceHint(namespace string) ClientOption {
+	return func(opts *clientOptions) {
+		if namespace != "" {
+			opts.namespaceHints = append(opts.namespaceHints, namespace)
+		}
 	}
 }
 
@@ -122,6 +136,13 @@ func GetClusterInfo(ctx context.Context, kubeconfig string, opts ...ClientOption
 	if err != nil {
 		if note, degraded := restrictedNote("namespaces", err); degraded {
 			info.Restricted = append(info.Restricted, note)
+			// 集群级 list 被拒 ≠ 没有任何命名空间权限：以 context / SA token /
+			// 调用方提示为候选，逐个用 SSAR（list pods）验证，有权限的照常展示。
+			for _, ns := range namespaceCandidates(kubeconfig, opts...) {
+				if canListPods(ctx, clientset, ns) {
+					info.Namespaces = append(info.Namespaces, NamespaceInfo{Name: ns})
+				}
+			}
 		} else {
 			return nil, fmt.Errorf("list namespaces: %w", err)
 		}
@@ -134,6 +155,102 @@ func GetClusterInfo(ctx context.Context, kubeconfig string, opts ...ClientOption
 	}
 
 	return info, nil
+}
+
+// namespaceCandidates 汇总命名空间候选（去重、保序）：kubeconfig 当前 context
+// 的默认命名空间、SA token（JWT）里的命名空间、调用方提示（资产配置）。
+func namespaceCandidates(kubeconfig string, opts ...ClientOption) []string {
+	clientOpts := &clientOptions{}
+	for _, opt := range opts {
+		opt(clientOpts)
+	}
+	seen := make(map[string]bool)
+	var candidates []string
+	add := func(ns string) {
+		if ns == "" || seen[ns] {
+			return
+		}
+		seen[ns] = true
+		candidates = append(candidates, ns)
+	}
+	add(kubeconfigNamespace(kubeconfig, clientOpts.contextName))
+	add(serviceAccountNamespace(kubeconfig, clientOpts.contextName))
+	for _, ns := range clientOpts.namespaceHints {
+		add(ns)
+	}
+	return candidates
+}
+
+// kubeconfigNamespace 返回当前 context 显式配置的命名空间（含 WithContext 覆盖）。
+// 直接读 context 对象：clientcmd 的 Namespace() 在未配置时回填 "default"，
+// 且 v0.37 起 explicit 标记只反映 overrides——回填值不是权限线索，不能要。
+func kubeconfigNamespace(kubeconfig, contextName string) string {
+	cfg, err := clientcmd.Load([]byte(kubeconfig))
+	if err != nil {
+		return ""
+	}
+	if contextName == "" {
+		contextName = cfg.CurrentContext
+	}
+	ctx := cfg.Contexts[contextName]
+	if ctx == nil {
+		return ""
+	}
+	return ctx.Namespace
+}
+
+// serviceAccountNamespace 从 kubeconfig 当前用户的 bearer token（JWT 载荷，不做
+// 签名校验——只当线索，随后仍经 SSAR 验证）解出 ServiceAccount 所在命名空间。
+func serviceAccountNamespace(kubeconfig, contextName string) string {
+	cfg, err := clientcmd.Load([]byte(kubeconfig))
+	if err != nil {
+		return ""
+	}
+	if contextName == "" {
+		contextName = cfg.CurrentContext
+	}
+	ctx := cfg.Contexts[contextName]
+	if ctx == nil {
+		return ""
+	}
+	auth := cfg.AuthInfos[ctx.AuthInfo]
+	if auth == nil || auth.Token == "" {
+		return ""
+	}
+	parts := strings.Split(auth.Token, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Kubernetes struct {
+			ServiceAccount struct {
+				Namespace string `json:"namespace"`
+			} `json:"serviceaccount"`
+		} `json:"kubernetes.io"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return ""
+	}
+	return claims.Kubernetes.ServiceAccount.Namespace
+}
+
+// canListPods 经 SelfSubjectAccessReview 验证当前身份能否在 namespace 里 list
+// pods（system:basic-user 对所有认证身份开放）。SSAR 本身失败时返回 true——
+// 验证不了 ≠ 没权限，宁可展示让用户试，也不把可能有权限的命名空间藏起来。
+func canListPods(ctx context.Context, clientset *kubernetes.Clientset, namespace string) bool {
+	review, err := clientset.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authorizationv1.SelfSubjectAccessReview{
+		Spec: authorizationv1.SelfSubjectAccessReviewSpec{
+			ResourceAttributes: &authorizationv1.ResourceAttributes{Namespace: namespace, Verb: "list", Resource: "pods"},
+		},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		return true
+	}
+	return review.Status.Allowed
 }
 
 func buildClient(kubeconfig string, opts ...ClientOption) (*kubernetes.Clientset, error) {
@@ -179,6 +296,9 @@ func buildRestConfig(kubeconfig string, opts ...ClientOption) (*rest.Config, err
 	} else {
 		config.Timeout = 30 * time.Second
 	}
+	// 线格式统一 JSON：写请求（SSAR/Patch 等）不经 protobuf 协商，行为确定，
+	// 对真实集群完全等价（kube API 对两者同权支持）。
+	config.ContentType = "application/json"
 	if clientOpts.dial != nil {
 		config.Dial = clientOpts.dial
 		config.Proxy = func(*http.Request) (*url.URL, error) {
