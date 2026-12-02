@@ -23,6 +23,8 @@ export interface NamespaceResourcesData {
   secrets: number;
   pvcs: number;
   service_accounts: number;
+  /** 被 RBAC 拒绝的资源类型（"pods"/"secrets"…），对应计数不可信（显示 —）。 */
+  restricted?: string[];
 }
 
 export interface ClusterInfo {
@@ -30,6 +32,8 @@ export interface ClusterInfo {
   platform: string;
   nodes: NodeInfo[];
   namespaces: NamespaceInfo[];
+  /** 被 RBAC 拒绝的资源类型（"nodes"/"namespaces"），对应区域降级展示。 */
+  restricted?: string[];
 }
 
 export type InnerTabId =
@@ -42,7 +46,9 @@ export type InnerTabId =
   | `cm:${string}:${string}`
   | `secret:${string}:${string}`
   | `log:${string}:${string}`
-  | `log-deploy:${string}:${string}`;
+  | `log-deploy:${string}:${string}`
+  | `podterm:${string}:${string}`
+  | `podfile:${string}:${string}`;
 
 export interface InnerTab {
   id: InnerTabId;

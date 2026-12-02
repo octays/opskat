@@ -1075,7 +1075,9 @@
       "done": "done",
       "error": "failed",
       "cancelled": "cancelled"
-    }
+    },
+    "k8sRestrictedHint": "Restricted by RBAC: {{resources}} not viewable; the rest is shown as available",
+    "k8sRestrictedSection": "No permission to view this resource for the current identity"
   },
   "sshKey": {
     "title": "SSH Keys",

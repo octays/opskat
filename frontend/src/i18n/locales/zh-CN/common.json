@@ -1075,7 +1075,9 @@
       "done": "完成",
       "error": "失败",
       "cancelled": "已取消"
-    }
+    },
+    "k8sRestrictedHint": "当前身份权限受限（RBAC）：{{resources}} 不可查看，其余信息正常展示",
+    "k8sRestrictedSection": "当前身份无权限查看该资源"
   },
   "sshKey": {
     "title": "SSH 密钥",

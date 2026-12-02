@@ -12,6 +12,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
@@ -43,6 +44,9 @@ type ClusterInfo struct {
 	Platform   string          `json:"platform"`
 	Nodes      []NodeInfo      `json:"nodes"`
 	Namespaces []NamespaceInfo `json:"namespaces"`
+	// Restricted 是被 RBAC 拒绝的资源（"nodes"、"namespaces"…）：受限身份
+	// （最小权限 ServiceAccount 等）不该让整个集群页 403 报死，能看多少看多少。
+	Restricted []string `json:"restricted,omitempty"`
 }
 
 type ClientOption func(*clientOptions)
@@ -88,7 +92,11 @@ func GetClusterInfo(ctx context.Context, kubeconfig string, opts ...ClientOption
 
 	nodeList, err := clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list nodes: %w", err)
+		if note, degraded := restrictedNote("nodes", err); degraded {
+			info.Restricted = append(info.Restricted, note)
+		} else {
+			return nil, fmt.Errorf("list nodes: %w", err)
+		}
 	}
 	for _, node := range nodeList.Items {
 		ni := NodeInfo{
@@ -110,7 +118,11 @@ func GetClusterInfo(ctx context.Context, kubeconfig string, opts ...ClientOption
 
 	nsList, err := clientset.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list namespaces: %w", err)
+		if note, degraded := restrictedNote("namespaces", err); degraded {
+			info.Restricted = append(info.Restricted, note)
+		} else {
+			return nil, fmt.Errorf("list namespaces: %w", err)
+		}
 	}
 	for _, ns := range nsList.Items {
 		info.Namespaces = append(info.Namespaces, NamespaceInfo{
@@ -271,9 +283,11 @@ type PodDetail struct {
 	Containers   []ContainerDetail `json:"containers"`
 	Conditions   []ConditionDetail `json:"conditions"`
 	Events       []EventDetail     `json:"events"`
-	Labels       map[string]string `json:"labels"`
-	Annotations  map[string]string `json:"annotations"`
-	YAML         string            `json:"yaml"`
+	// EventsRestricted 表示 events 被 RBAC 拒绝（区别于"无事件"）。
+	EventsRestricted bool              `json:"events_restricted,omitempty"`
+	Labels           map[string]string `json:"labels"`
+	Annotations      map[string]string `json:"annotations"`
+	YAML             string            `json:"yaml"`
 }
 
 type NamespaceResources struct {
@@ -285,6 +299,8 @@ type NamespaceResources struct {
 	Secrets         int    `json:"secrets"`
 	PVCs            int    `json:"pvcs"`
 	ServiceAccounts int    `json:"service_accounts"`
+	// Restricted 同 ClusterInfo：按资源类型降级，计数保持 0 不可信时看这里。
+	Restricted []string `json:"restricted,omitempty"`
 }
 
 func GetNamespaceResources(ctx context.Context, kubeconfig, namespace string, opts ...ClientOption) (*NamespaceResources, error) {
@@ -297,47 +313,95 @@ func GetNamespaceResources(ctx context.Context, kubeconfig, namespace string, op
 
 	podList, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list pods: %w", err)
+		if note, degraded := restrictedNote("pods", err); degraded {
+			res.Restricted = append(res.Restricted, note)
+		} else {
+			return nil, fmt.Errorf("list pods: %w", err)
+		}
+	} else {
+		res.Pods = len(podList.Items)
 	}
-	res.Pods = len(podList.Items)
 
 	deployList, err := clientset.AppsV1().Deployments(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list deployments: %w", err)
+		if note, degraded := restrictedNote("deployments", err); degraded {
+			res.Restricted = append(res.Restricted, note)
+		} else {
+			return nil, fmt.Errorf("list deployments: %w", err)
+		}
+	} else {
+		res.Deployments = len(deployList.Items)
 	}
-	res.Deployments = len(deployList.Items)
 
 	svcList, err := clientset.CoreV1().Services(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list services: %w", err)
+		if note, degraded := restrictedNote("services", err); degraded {
+			res.Restricted = append(res.Restricted, note)
+		} else {
+			return nil, fmt.Errorf("list services: %w", err)
+		}
+	} else {
+		res.Services = len(svcList.Items)
 	}
-	res.Services = len(svcList.Items)
 
 	cmList, err := clientset.CoreV1().ConfigMaps(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list configmaps: %w", err)
+		if note, degraded := restrictedNote("configmaps", err); degraded {
+			res.Restricted = append(res.Restricted, note)
+		} else {
+			return nil, fmt.Errorf("list configmaps: %w", err)
+		}
+	} else {
+		res.ConfigMaps = len(cmList.Items)
 	}
-	res.ConfigMaps = len(cmList.Items)
 
 	secretList, err := clientset.CoreV1().Secrets(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list secrets: %w", err)
+		if note, degraded := restrictedNote("secrets", err); degraded {
+			res.Restricted = append(res.Restricted, note)
+		} else {
+			return nil, fmt.Errorf("list secrets: %w", err)
+		}
+	} else {
+		res.Secrets = len(secretList.Items)
 	}
-	res.Secrets = len(secretList.Items)
 
 	pvcList, err := clientset.CoreV1().PersistentVolumeClaims(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list pvcs: %w", err)
+		if note, degraded := restrictedNote("pvcs", err); degraded {
+			res.Restricted = append(res.Restricted, note)
+		} else {
+			return nil, fmt.Errorf("list pvcs: %w", err)
+		}
+	} else {
+		res.PVCs = len(pvcList.Items)
 	}
-	res.PVCs = len(pvcList.Items)
 
 	saList, err := clientset.CoreV1().ServiceAccounts(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list serviceaccounts: %w", err)
+		if note, degraded := restrictedNote("serviceaccounts", err); degraded {
+			res.Restricted = append(res.Restricted, note)
+		} else {
+			return nil, fmt.Errorf("list serviceaccounts: %w", err)
+		}
+	} else {
+		res.ServiceAccounts = len(saList.Items)
 	}
-	res.ServiceAccounts = len(saList.Items)
 
 	return res, nil
+}
+
+// restrictedNote 把 RBAC 拒绝（Forbidden/Unauthorized）翻译成降级说明；其它错误
+// 返回 false 由调用方按原逻辑报错。受限身份（最小权限 ServiceAccount）只该少看
+// 几类资源，不该把整个集群页报死。
+func restrictedNote(resource string, err error) (string, bool) {
+	if err == nil {
+		return "", false
+	}
+	if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
+		return resource, true
+	}
+	return "", false
 }
 
 func getNodeRoles(node *corev1.Node) []string {
@@ -614,7 +678,11 @@ func GetPodDetail(ctx context.Context, kubeconfig, namespace, podName string, op
 		})
 	}
 
-	events, _ := getPodEvents(ctx, clientset, namespace, podName)
+	events, eventsErr := getPodEvents(ctx, clientset, namespace, podName)
+	eventsRestricted := false
+	if _, degraded := restrictedNote("events", eventsErr); degraded {
+		eventsRestricted = true
+	}
 
 	jsonBytes, err := json.Marshal(&pod)
 	var yamlData []byte
@@ -635,23 +703,24 @@ func GetPodDetail(ctx context.Context, kubeconfig, namespace, podName string, op
 	}
 
 	return &PodDetail{
-		Name:         pod.Name,
-		Namespace:    pod.Namespace,
-		Status:       status,
-		NodeName:     pod.Spec.NodeName,
-		PodIP:        pod.Status.PodIP,
-		HostIP:       pod.Status.HostIP,
-		CreationTime: pod.CreationTimestamp.Format("2006-01-02 15:04:05"),
-		Age:          fmtDuration(now.Sub(pod.CreationTimestamp.Time)),
-		Ready:        fmt.Sprintf("%d/%d", readyContainers, totalContainers),
-		RestartCount: restarts,
-		QosClass:     string(pod.Status.QOSClass),
-		Containers:   containers,
-		Conditions:   conditions,
-		Events:       events,
-		Labels:       labels,
-		Annotations:  annotations,
-		YAML:         string(yamlData),
+		Name:             pod.Name,
+		Namespace:        pod.Namespace,
+		Status:           status,
+		NodeName:         pod.Spec.NodeName,
+		PodIP:            pod.Status.PodIP,
+		HostIP:           pod.Status.HostIP,
+		CreationTime:     pod.CreationTimestamp.Format("2006-01-02 15:04:05"),
+		Age:              fmtDuration(now.Sub(pod.CreationTimestamp.Time)),
+		Ready:            fmt.Sprintf("%d/%d", readyContainers, totalContainers),
+		RestartCount:     restarts,
+		QosClass:         string(pod.Status.QOSClass),
+		Containers:       containers,
+		Conditions:       conditions,
+		Events:           events,
+		EventsRestricted: eventsRestricted,
+		Labels:           labels,
+		Annotations:      annotations,
+		YAML:             string(yamlData),
 	}, nil
 }
 
