@@ -23,6 +23,9 @@ type K8s struct {
 
 	logStreams       sync.Map // map[string]context.CancelFunc
 	logStreamCounter atomic.Int64
+
+	podTerms     sync.Map // map[string]*k8spkg.TerminalSession 容器终端会话
+	k8sTransfers sync.Map // map[string]context.CancelFunc 容器文件传输取消
 }
 
 // New 构造 k8s binder。

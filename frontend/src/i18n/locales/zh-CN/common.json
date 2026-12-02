@@ -1059,7 +1059,23 @@
     "discardKeepEditing": "继续编辑",
     "discardTitle": "放弃未保存的修改？",
     "formMissingUsername": "请填写用户名。",
-    "formTabHasErrors": "有错误"
+    "formTabHasErrors": "有错误",
+    "k8sPodTerminal": "Pod 终端",
+    "k8sPodFiles": "容器文件",
+    "k8sContainer": "容器",
+    "k8sConnectingContainer": "连接容器 {{container}}",
+    "k8sTerminalClosed": "会话已结束",
+    "k8sFileDownload": "下载文件/目录",
+    "k8sFileDownloadAction": "下载到本地…",
+    "k8sFileUpload": "上传文件到目录",
+    "k8sFileUploadAction": "选择文件上传…",
+    "k8sFileTarHint": "经容器内 tar 流传输（与 kubectl cp 相同），精简镜像可能没有 tar。",
+    "k8sTransferStatus": {
+      "progress": "传输中",
+      "done": "完成",
+      "error": "失败",
+      "cancelled": "已取消"
+    }
   },
   "sshKey": {
     "title": "SSH 密钥",

@@ -13,7 +13,9 @@ import {
   AlertCircle,
   ChevronRight,
   ChevronDown,
+  FolderOpen,
   ScrollText,
+  Terminal as TerminalIcon,
 } from "lucide-react";
 import type * as asset_entity from "@bindings/github.com/octays/opskat/internal/model/entity/asset_entity/models";
 import { GetK8sClusterInfo } from "@clients/k8s";
@@ -36,6 +38,8 @@ import { K8sConditionList } from "./K8sConditionList";
 import { K8sTagList } from "./K8sTagList";
 import { K8sCodeBlock } from "./K8sCodeBlock";
 import { K8sLogsPanel } from "./K8sLogsPanel";
+import { K8sPodTerminal } from "./K8sPodTerminal";
+import { K8sPodFilesPanel } from "./K8sPodFilesPanel";
 import type { LogTabState, LogTabStateUpdate } from "./k8sLogState";
 import { getK8sStatusColor, getContainerStateColor, statusVariantToClass } from "./utils";
 import { ResourceSearchInput } from "./cluster/ResourceSearchInput";
@@ -284,7 +288,7 @@ export function K8sClusterPage({ asset }: Props) {
       if (tab.id.startsWith("pod:")) {
         const parts = tab.id.split(":");
         openPodDetailKeys.add(`${parts[1]}/${parts.slice(2).join(":")}`);
-      } else if (tab.id.startsWith("log:")) {
+      } else if (tab.id.startsWith("log:") || tab.id.startsWith("podterm:") || tab.id.startsWith("podfile:")) {
         const parts = tab.id.split(":");
         openPodDetailKeys.add(`${parts[1]}/${parts.slice(2).join(":")}`);
       } else if (tab.id.startsWith("log-deploy:")) {
@@ -1160,6 +1164,19 @@ export function K8sClusterPage({ asset }: Props) {
     }
   };
 
+  const openPodTab = (kind: "podterm" | "podfile", ns: string, podName: string) => {
+    const id = `${kind}:${ns}:${podName}` as InnerTabId;
+    const label = `${t(`asset.${kind === "podterm" ? "k8sPodTerminal" : "k8sPodFiles"}`)}: ${podName}`;
+    if (!innerTabs.some((tb) => tb.id === id)) {
+      setInnerTabs((prev) => [...prev, { id, label }]);
+    }
+    setActiveTabId(id);
+    if (id.startsWith("pod:")) {
+      const parts = id.split(":");
+      loadPodDetail(parts[1], parts.slice(2).join(":"), true);
+    }
+  };
+
   const openLogTab = (ns: string, podName: string, container: string) => {
     const id = `log:${ns}:${podName}` as InnerTabId;
     const label = `${t("asset.k8sPodLogs")}: ${podName}`;
@@ -1970,6 +1987,10 @@ export function K8sClusterPage({ asset }: Props) {
                         <Circle className="h-3 w-3" />
                       ) : tab.id.startsWith("log:") ? (
                         <ScrollText className="h-3 w-3" />
+                      ) : tab.id.startsWith("podterm:") ? (
+                        <TerminalIcon className="h-3 w-3" />
+                      ) : tab.id.startsWith("podfile:") ? (
+                        <FolderOpen className="h-3 w-3" />
                       ) : tab.id.startsWith("svc:") ? (
                         <Container className="h-3 w-3" />
                       ) : tab.id.startsWith("cm:") ? (
@@ -2297,6 +2318,20 @@ export function K8sClusterPage({ asset }: Props) {
                       <ScrollText className="h-3 w-3" />
                       {t("asset.k8sPodLogs")}
                     </button>
+                    <button
+                      onClick={() => openPodTab("podterm", detail.namespace, detail.name)}
+                      className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs hover:bg-muted"
+                    >
+                      <TerminalIcon className="h-3 w-3" />
+                      {t("asset.k8sPodTerminal")}
+                    </button>
+                    <button
+                      onClick={() => openPodTab("podfile", detail.namespace, detail.name)}
+                      className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs hover:bg-muted"
+                    >
+                      <FolderOpen className="h-3 w-3" />
+                      {t("asset.k8sPodFiles")}
+                    </button>
                   </div>
 
                   <K8sTableSection
@@ -2357,6 +2392,39 @@ export function K8sClusterPage({ asset }: Props) {
                     podName={podName}
                     state={state}
                     onStateChange={(patch) => updateLogTabState(activeTabId, patch)}
+                  />
+                </div>
+              );
+            })()}
+
+          {activeTabId.startsWith("podterm:") &&
+            (() => {
+              const parts = activeTabId.split(":");
+              const ns = parts[1];
+              const podName = parts.slice(2).join(":");
+              const detail = podDetails[`${ns}/${podName}`];
+              if (!detail) return null;
+              return (
+                <div className="h-full flex flex-col p-4">
+                  <K8sPodTerminal assetId={asset.ID} namespace={ns} podName={podName} containers={detail.containers} />
+                </div>
+              );
+            })()}
+
+          {activeTabId.startsWith("podfile:") &&
+            (() => {
+              const parts = activeTabId.split(":");
+              const ns = parts[1];
+              const podName = parts.slice(2).join(":");
+              const detail = podDetails[`${ns}/${podName}`];
+              if (!detail) return null;
+              return (
+                <div className="h-full flex flex-col p-4">
+                  <K8sPodFilesPanel
+                    assetId={asset.ID}
+                    namespace={ns}
+                    podName={podName}
+                    containers={detail.containers}
                   />
                 </div>
               );

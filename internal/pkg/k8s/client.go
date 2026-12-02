@@ -123,6 +123,21 @@ func GetClusterInfo(ctx context.Context, kubeconfig string, opts ...ClientOption
 }
 
 func buildClient(kubeconfig string, opts ...ClientOption) (*kubernetes.Clientset, error) {
+	config, err := buildRestConfig(kubeconfig, opts...)
+	if err != nil {
+		return nil, err
+	}
+
+	clientset, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return nil, fmt.Errorf("create k8s clientset: %w", err)
+	}
+	return clientset, nil
+}
+
+// buildRestConfig 从 kubeconfig 与 ClientOption 构造 rest.Config（拨号/上下文/
+// 超时在此统一应用）；exec 等需要裸 Config 的路径与 clientset 共用。
+func buildRestConfig(kubeconfig string, opts ...ClientOption) (*rest.Config, error) {
 	var config *rest.Config
 	var err error
 	clientOpts := &clientOptions{}
@@ -161,11 +176,7 @@ func buildClient(kubeconfig string, opts ...ClientOption) (*kubernetes.Clientset
 		config.Dial = netdial.Default().DialContext
 	}
 
-	clientset, err := kubernetes.NewForConfig(config)
-	if err != nil {
-		return nil, fmt.Errorf("create k8s clientset: %w", err)
-	}
-	return clientset, nil
+	return config, nil
 }
 
 type PodListItem struct {

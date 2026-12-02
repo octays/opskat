@@ -1059,7 +1059,23 @@
     "discardKeepEditing": "Keep editing",
     "discardTitle": "Discard changes?",
     "formMissingUsername": "Enter a username.",
-    "formTabHasErrors": "Has errors"
+    "formTabHasErrors": "Has errors",
+    "k8sPodTerminal": "Pod Terminal",
+    "k8sPodFiles": "Container Files",
+    "k8sContainer": "Container",
+    "k8sConnectingContainer": "Connecting to {{container}}",
+    "k8sTerminalClosed": "session closed",
+    "k8sFileDownload": "Download file / directory",
+    "k8sFileDownloadAction": "Download to local…",
+    "k8sFileUpload": "Upload files to directory",
+    "k8sFileUploadAction": "Choose files to upload…",
+    "k8sFileTarHint": "Transferred via in-container tar (same as kubectl cp); minimal images may lack tar.",
+    "k8sTransferStatus": {
+      "progress": "transferring",
+      "done": "done",
+      "error": "failed",
+      "cancelled": "cancelled"
+    }
   },
   "sshKey": {
     "title": "SSH Keys",
