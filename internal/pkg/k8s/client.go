@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -90,9 +91,13 @@ func WithNamespaceHint(namespace string) ClientOption {
 }
 
 func GetClusterInfo(ctx context.Context, kubeconfig string, opts ...ClientOption) (*ClusterInfo, error) {
-	clientset, err := buildClient(kubeconfig, opts...)
+	config, err := buildRestConfig(kubeconfig, opts...)
 	if err != nil {
 		return nil, err
+	}
+	clientset, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return nil, fmt.Errorf("create k8s clientset: %w", err)
 	}
 
 	// Nodes/Namespaces 初始化为空切片：受限 RBAC（403 降级）或空集群时序列化成
@@ -136,11 +141,15 @@ func GetClusterInfo(ctx context.Context, kubeconfig string, opts ...ClientOption
 	if err != nil {
 		if note, degraded := restrictedNote("namespaces", err); degraded {
 			info.Restricted = append(info.Restricted, note)
-			// 集群级 list 被拒 ≠ 没有任何命名空间权限：以 context / SA token /
-			// 调用方提示为候选，逐个验证（canUseNamespace），有权限的照常展示。
-			for _, ns := range namespaceCandidates(kubeconfig, opts...) {
-				if canUseNamespace(ctx, clientset, ns) {
-					info.Namespaces = append(info.Namespaces, NamespaceInfo{Name: ns})
+			// 集群级 list 被拒 ≠ 没有任何命名空间权限。Rancher 集群优先走
+			// steve API（按权限过滤的命名空间列表，能真正枚举）；否则以
+			// context / token / 提示 / 固有命名空间为候选逐个验证。
+			info.Namespaces = append(info.Namespaces, rancherNamespaces(ctx, config)...)
+			if len(info.Namespaces) == 0 {
+				for _, ns := range namespaceCandidates(kubeconfig, opts...) {
+					if canUseNamespace(ctx, clientset, ns) {
+						info.Namespaces = append(info.Namespaces, NamespaceInfo{Name: ns})
+					}
 				}
 			}
 		} else {
@@ -157,12 +166,101 @@ func GetClusterInfo(ctx context.Context, kubeconfig string, opts ...ClientOption
 	return info, nil
 }
 
-// namespaceCandidates 汇总命名空间候选（去重、保序）：kubeconfig 当前 context
-// 的默认命名空间、SA token（JWT）里的命名空间、调用方提示（资产配置）。
+// rancherNamespaces 经 Rancher 的 steve API 枚举当前身份可见的命名空间。
+// Rancher 生成的 kubeconfig server 形如 https://<host>/k8s/clusters/<clusterID>，
+// 同一凭据可访问 https://<host>/v3/clusters/<clusterID>/namespaces——该列表按
+// Rancher 权限过滤，正是「list namespaces 被拒」身份的自动发现来源。非
+// Rancher（路径不匹配）或调用失败时返回 nil，调用方走候选验证路径。
+func rancherNamespaces(ctx context.Context, config *rest.Config) []NamespaceInfo {
+	clusterID, ok := rancherClusterID(config.Host)
+	if !ok {
+		return nil
+	}
+	base, err := url.Parse(config.Host)
+	if err != nil {
+		return nil
+	}
+	base.Path = "/v3/clusters/" + clusterID + "/namespaces"
+	base.RawQuery = ""
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base.String(), nil)
+	if err != nil {
+		return nil
+	}
+	// 认证沿用 kubeconfig：Bearer token / Basic。证书认证经 TLS 层生效。
+	if config.BearerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+config.BearerToken)
+	} else if config.Username != "" {
+		req.SetBasicAuth(config.Username, config.Password)
+	}
+	client, err := rest.HTTPClientFor(config)
+	if err != nil {
+		return nil
+	}
+	if config.Timeout > 0 {
+		client.Timeout = config.Timeout
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	var collection struct {
+		Data []struct {
+			Name  string `json:"name"`
+			State string `json:"state"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&collection); err != nil {
+		return nil
+	}
+	namespaces := make([]NamespaceInfo, 0, len(collection.Data))
+	for _, ns := range collection.Data {
+		if ns.Name == "" {
+			continue
+		}
+		status := ns.State
+		if status != "" {
+			// active → Active，与 K8s Namespace phase 对齐
+			status = strings.ToUpper(status[:1]) + status[1:]
+		}
+		namespaces = append(namespaces, NamespaceInfo{Name: ns.Name, Status: status})
+	}
+	return namespaces
+}
+
+// rancherClusterID 从 server URL 解出 Rancher 下游代理的集群 ID
+// （https://host/k8s/clusters/c-xxxx 形式）；不匹配返回 false。
+func rancherClusterID(server string) (string, bool) {
+	u, err := url.Parse(server)
+	if err != nil {
+		return "", false
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) == 3 && parts[0] == "k8s" && parts[1] == "clusters" && parts[2] != "" {
+		return parts[2], true
+	}
+	return "", false
+}
+
+// commonNamespaceProbes 是 list 被拒且无其它线索时的兜底候选：集群默认固有
+// 的命名空间。候选仍要经 canUseNamespace 验证，身份对其无权限就不会出现。
+var commonNamespaceProbes = []string{"default", "kube-system", "kube-public", "kube-node-lease"}
+
+// namespaceCandidates 汇总命名空间候选（去重、保序）：kubeconfig 全部 context
+// 的命名空间（当前 context 优先，其余按名排序——平台常按命名空间生成多个
+// context）、当前用户 SA token（JWT）里的命名空间、调用方提示（资产配置）、
+// 集群固有命名空间探测。
 func namespaceCandidates(kubeconfig string, opts ...ClientOption) []string {
 	clientOpts := &clientOptions{}
 	for _, opt := range opts {
 		opt(clientOpts)
+	}
+	cfg, err := clientcmd.Load([]byte(kubeconfig))
+	if err != nil {
+		return nil
 	}
 	seen := make(map[string]bool)
 	var candidates []string
@@ -173,51 +271,39 @@ func namespaceCandidates(kubeconfig string, opts ...ClientOption) []string {
 		seen[ns] = true
 		candidates = append(candidates, ns)
 	}
-	add(kubeconfigNamespace(kubeconfig, clientOpts.contextName))
-	add(serviceAccountNamespace(kubeconfig, clientOpts.contextName))
+	currentContext := cfg.CurrentContext
+	if clientOpts.contextName != "" {
+		currentContext = clientOpts.contextName
+	}
+	// 直接读 context 对象：clientcmd 的 Namespace() 在未配置时回填 "default"，
+	// 且 v0.37 起 explicit 标记只反映 overrides——回填值不是权限线索，不能要。
+	if ctx := cfg.Contexts[currentContext]; ctx != nil {
+		add(ctx.Namespace)
+		if auth := cfg.AuthInfos[ctx.AuthInfo]; auth != nil {
+			add(jwtServiceAccountNamespace(auth.Token))
+		}
+	}
+	otherContexts := make([]string, 0, len(cfg.Contexts))
+	for name := range cfg.Contexts {
+		if name != currentContext {
+			otherContexts = append(otherContexts, name)
+		}
+	}
+	sort.Strings(otherContexts)
+	for _, name := range otherContexts {
+		add(cfg.Contexts[name].Namespace)
+	}
 	for _, ns := range clientOpts.namespaceHints {
 		add(ns)
 	}
+	candidates = append(candidates, commonNamespaceProbes...)
 	return candidates
 }
 
-// kubeconfigNamespace 返回当前 context 显式配置的命名空间（含 WithContext 覆盖）。
-// 直接读 context 对象：clientcmd 的 Namespace() 在未配置时回填 "default"，
-// 且 v0.37 起 explicit 标记只反映 overrides——回填值不是权限线索，不能要。
-func kubeconfigNamespace(kubeconfig, contextName string) string {
-	cfg, err := clientcmd.Load([]byte(kubeconfig))
-	if err != nil {
-		return ""
-	}
-	if contextName == "" {
-		contextName = cfg.CurrentContext
-	}
-	ctx := cfg.Contexts[contextName]
-	if ctx == nil {
-		return ""
-	}
-	return ctx.Namespace
-}
-
-// serviceAccountNamespace 从 kubeconfig 当前用户的 bearer token（JWT 载荷，不做
-// 签名校验——只当线索，随后仍经 SSAR 验证）解出 ServiceAccount 所在命名空间。
-func serviceAccountNamespace(kubeconfig, contextName string) string {
-	cfg, err := clientcmd.Load([]byte(kubeconfig))
-	if err != nil {
-		return ""
-	}
-	if contextName == "" {
-		contextName = cfg.CurrentContext
-	}
-	ctx := cfg.Contexts[contextName]
-	if ctx == nil {
-		return ""
-	}
-	auth := cfg.AuthInfos[ctx.AuthInfo]
-	if auth == nil || auth.Token == "" {
-		return ""
-	}
-	parts := strings.Split(auth.Token, ".")
+// jwtServiceAccountNamespace 从 bearer token（JWT 载荷，不做签名校验——只当
+// 线索，随后仍经验证）解出 ServiceAccount 所在命名空间。
+func jwtServiceAccountNamespace(token string) string {
+	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return ""
 	}
