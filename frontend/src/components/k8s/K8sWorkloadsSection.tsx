@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, Loader2, RotateCw, ScrollText } from "lucide-react";
 import { GetK8sNamespaceWorkloads, RestartK8sWorkload } from "@clients/k8s";
 import type { WorkloadListItem } from "./cluster/types";
+import { ResourceSearchInput } from "./cluster/ResourceSearchInput";
 import { errorMessage } from "@/lib/errorMessage";
 import { notifySuccess } from "@/lib/notify";
 import { toast } from "sonner";
@@ -173,13 +174,8 @@ export function K8sWorkloadsSection({ assetId, namespace, kind, onOpenPod, onOpe
   };
 
   return (
-    <div className="ml-3">
-      <input
-        className="mb-1 w-40 rounded-md border bg-background px-2 py-0.5 text-[11px] outline-none focus:ring-1 focus:ring-ring/40"
-        placeholder={t("asset.search")}
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-      />
+    <div>
+      <ResourceSearchInput value={search} onChange={(v) => setSearch(v)} placeholder={t("asset.search")} />
       <div className="space-y-0.5">
         {visible.length === 0 && (
           <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
