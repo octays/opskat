@@ -1081,6 +1081,7 @@
     },
     "k8sRestrictedHint": "Restricted by RBAC: {{resources}} not viewable; the rest is shown as available",
     "k8sRestrictedSection": "No permission to view this resource for the current identity",
+    "k8sNamespacesNoneHint": "This identity cannot list namespaces and no accessible ones were found. For restricted identities, set the default namespace in the asset config (or use a kubeconfig context with a namespace) and retry.",
     "k8sJobs": "Jobs",
     "k8sCronJobs": "CronJobs",
     "k8sDaemonSets": "DaemonSets",

@@ -137,9 +137,9 @@ func GetClusterInfo(ctx context.Context, kubeconfig string, opts ...ClientOption
 		if note, degraded := restrictedNote("namespaces", err); degraded {
 			info.Restricted = append(info.Restricted, note)
 			// 集群级 list 被拒 ≠ 没有任何命名空间权限：以 context / SA token /
-			// 调用方提示为候选，逐个用 SSAR（list pods）验证，有权限的照常展示。
+			// 调用方提示为候选，逐个验证（canUseNamespace），有权限的照常展示。
 			for _, ns := range namespaceCandidates(kubeconfig, opts...) {
-				if canListPods(ctx, clientset, ns) {
+				if canUseNamespace(ctx, clientset, ns) {
 					info.Namespaces = append(info.Namespaces, NamespaceInfo{Name: ns})
 				}
 			}
@@ -238,9 +238,24 @@ func serviceAccountNamespace(kubeconfig, contextName string) string {
 	return claims.Kubernetes.ServiceAccount.Namespace
 }
 
+// canUseNamespace 判断当前身份在命名空间里是否有任何资源权限。首选
+// SelfSubjectRulesReview：返回该 ns 的全部授权规则（system:basic-user 对所有
+// 认证身份开放），规则非空即有权限——SSAR 只能查单一 verb/resource 组合，
+// 身份仅被授予 pods 之外的资源（如只有 deployments）时会被误杀。SSRR 不可用
+// （个别鉴权实现不支持）时退回 SSAR(list pods)；两者都失败不排除候选——
+// 验证不了 ≠ 没权限，宁可展示让用户试。
+func canUseNamespace(ctx context.Context, clientset *kubernetes.Clientset, namespace string) bool {
+	rules, err := clientset.AuthorizationV1().SelfSubjectRulesReviews().Create(ctx, &authorizationv1.SelfSubjectRulesReview{
+		Spec: authorizationv1.SelfSubjectRulesReviewSpec{Namespace: namespace},
+	}, metav1.CreateOptions{})
+	if err == nil {
+		return len(rules.Status.ResourceRules) > 0
+	}
+	return canListPods(ctx, clientset, namespace)
+}
+
 // canListPods 经 SelfSubjectAccessReview 验证当前身份能否在 namespace 里 list
-// pods（system:basic-user 对所有认证身份开放）。SSAR 本身失败时返回 true——
-// 验证不了 ≠ 没权限，宁可展示让用户试，也不把可能有权限的命名空间藏起来。
+// pods——SSRR 不可用时的退路。失败时同样不排除候选。
 func canListPods(ctx context.Context, clientset *kubernetes.Clientset, namespace string) bool {
 	review, err := clientset.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authorizationv1.SelfSubjectAccessReview{
 		Spec: authorizationv1.SelfSubjectAccessReviewSpec{

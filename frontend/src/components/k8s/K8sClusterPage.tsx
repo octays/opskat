@@ -1321,6 +1321,11 @@ export function K8sClusterPage({ asset }: Props) {
             {t("asset.k8sNamespaces")}
             <span className="ml-auto text-[11px] text-muted-foreground">{info.namespaces.length}</span>
           </div>
+          {!namespacesCollapsed && info.namespaces.length === 0 && info.restricted?.includes("namespaces") && (
+            <p className="px-2 py-1 text-[11px] leading-relaxed text-muted-foreground">
+              {t("asset.k8sNamespacesNoneHint")}
+            </p>
+          )}
           {!namespacesCollapsed &&
             info.namespaces.map((ns) => (
               <div key={ns.name}>

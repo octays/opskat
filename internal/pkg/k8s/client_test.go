@@ -84,8 +84,9 @@ func TestGetPodDetailRestrictedEventsSerializeAsEmptyArray(t *testing.T) {
 
 // 集群级 list namespaces 被 403，但身份在部分命名空间内有权限：以 kubeconfig
 // context 命名空间与调用方提示（资产配置的命名空间）为候选，逐个经
-// SelfSubjectAccessReview（list pods）验证——有权限的命名空间要出现在列表里，
-// 而不是整组消失；SSAR 本身失败时不排除候选（验证不了 ≠ 没权限）。
+// SelfSubjectRulesReview 验证（规则非空即有权限）——有权限的命名空间要出现
+// 在列表里，而不是整组消失。SSRR 出错退回 SSAR，再失败不排除候选
+// （验证不了 ≠ 没权限）。
 func TestGetClusterInfoDiscoversAccessibleNamespacesWhenListForbidden(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -98,6 +99,24 @@ func TestGetClusterInfoDiscoversAccessibleNamespacesWhenListForbidden(t *testing
 		case "/api/v1/namespaces":
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte(`{"kind":"Status","status":"Failure","reason":"Forbidden","code":403,"message":"namespaces is forbidden"}`))
+		case "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews":
+			var review struct {
+				Spec struct {
+					Namespace string `json:"namespace"`
+				} `json:"spec"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&review)
+			switch review.Spec.Namespace {
+			case "team-allowed":
+				// 只有 deployments 规则（没有 pods）——SSAR(list pods) 会误杀，
+				// SSRR 必须放行
+				_, _ = w.Write([]byte(`{"status":{"resourceRules":[{"verbs":["list"],"resources":["deployments"]}]}}`))
+			case "team-denied":
+				_, _ = w.Write([]byte(`{"status":{"resourceRules":[]}}`))
+			default: // "team-fallback" / "team-unknown"：SSRR 出错
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"kind":"Status","status":"Failure","code":500,"message":"ssrr error"}`))
+			}
 		case "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews":
 			var review struct {
 				Spec struct {
@@ -108,11 +127,9 @@ func TestGetClusterInfoDiscoversAccessibleNamespacesWhenListForbidden(t *testing
 			}
 			_ = json.NewDecoder(r.Body).Decode(&review)
 			switch review.Spec.ResourceAttributes.Namespace {
-			case "team-allowed":
+			case "team-fallback":
 				_, _ = w.Write([]byte(`{"status":{"allowed":true}}`))
-			case "team-denied":
-				_, _ = w.Write([]byte(`{"status":{"allowed":false}}`))
-			default: // "team-unknown"：SSAR 出错，不应据此排除
+			default: // "team-unknown"：SSRR 与 SSAR 都出错，不应据此排除
 				w.WriteHeader(http.StatusInternalServerError)
 				_, _ = w.Write([]byte(`{"kind":"Status","status":"Failure","code":500,"message":"sse error"}`))
 			}
@@ -123,11 +140,11 @@ func TestGetClusterInfoDiscoversAccessibleNamespacesWhenListForbidden(t *testing
 	}))
 	t.Cleanup(srv.Close)
 
-	// context 默认命名空间 team-allowed；资产提示 team-denied / team-unknown。
+	// context 默认命名空间 team-allowed；资产提示其余候选。
 	kubeconfig := "apiVersion: v1\nkind: Config\nclusters:\n- name: test\n  cluster:\n    server: " + srv.URL + "\ncontexts:\n- name: test\n  context:\n    cluster: test\n    user: test\n    namespace: team-allowed\ncurrent-context: test\nusers:\n- name: test\n  user: {}\n"
 
 	info, err := GetClusterInfo(context.Background(), kubeconfig,
-		WithNamespaceHint("team-denied"), WithNamespaceHint("team-unknown"))
+		WithNamespaceHint("team-denied"), WithNamespaceHint("team-fallback"), WithNamespaceHint("team-unknown"))
 	require.NoError(t, err)
 
 	require.Contains(t, info.Restricted, "namespaces")
@@ -136,9 +153,10 @@ func TestGetClusterInfoDiscoversAccessibleNamespacesWhenListForbidden(t *testing
 	for _, ns := range info.Namespaces {
 		names = append(names, ns.Name)
 	}
-	require.Contains(t, names, "team-allowed", "context 命名空间有权限，必须展示")
-	require.Contains(t, names, "team-unknown", "SSAR 失败的候选不排除")
-	require.NotContains(t, names, "team-denied", "SSAR 明确拒绝的候选不展示")
+	require.Contains(t, names, "team-allowed", "仅有 deployments 规则的命名空间（无 pods）必须展示")
+	require.Contains(t, names, "team-fallback", "SSRR 失败但 SSAR 放行的候选要展示")
+	require.Contains(t, names, "team-unknown", "SSRR/SSAR 都失败的候选不排除")
+	require.NotContains(t, names, "team-denied", "SSRR 规则为空的候选不展示")
 }
 
 // SA token（JWT）里的命名空间是受限身份最可靠的线索：能解出来就要作为候选。
