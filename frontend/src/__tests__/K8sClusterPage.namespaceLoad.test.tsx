@@ -29,6 +29,23 @@ describe("K8sClusterPage sidebar namespace load state", () => {
     vi.mocked(GetK8sNamespaceResources).mockReset();
   });
 
+  it("renders the sidebar cluster version once — GitVersion already carries the v prefix", async () => {
+    vi.mocked(GetK8sClusterInfo).mockResolvedValue(
+      JSON.stringify({ ...clusterInfo, version: "v1.31.5+k3s1" }) as never
+    );
+    vi.mocked(GetK8sNamespaceResources).mockResolvedValue(JSON.stringify(namespaceResources) as never);
+
+    render(
+      <K8sClusterPage
+        asset={{ ID: 99102, Name: "k8s", Type: "k8s", Config: '{"namespace":"default"}' } as asset_entity.Asset}
+      />
+    );
+
+    const sidebar = await screen.findByTestId("k8s-sidebar");
+    expect(await within(sidebar).findByText("v1.31.5+k3s1")).toBeInTheDocument();
+    expect(within(sidebar).queryByText("vv1.31.5+k3s1")).not.toBeInTheDocument();
+  });
+
   it("shows the namespace failure reason with a retry in the sidebar, and retry reloads it", async () => {
     const user = userEvent.setup();
     vi.mocked(GetK8sClusterInfo).mockResolvedValue(JSON.stringify(clusterInfo) as never);

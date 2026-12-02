@@ -679,47 +679,6 @@ export function K8sClusterPage({ asset }: Props) {
     });
   };
 
-  const refreshDeploymentItem = useCallback(
-    (ns: string, deploymentName: string) => {
-      const itemKey = `deploy:${ns}/${deploymentName}`;
-      if (refreshingItems.has(itemKey)) return;
-      setRefreshingItems((prev) => new Set(prev).add(itemKey));
-      GetK8sNamespaceDeployments(asset.ID, ns)
-        .then((result: string) => {
-          const data = JSON.parse(result) as DeploymentListItem[];
-          const updated = data.find((d) => d.name === deploymentName);
-          if (updated) {
-            setNamespaceDeploymentList((prev) => {
-              const list = prev[ns] || [];
-              const idx = list.findIndex((d) => d.name === deploymentName);
-              if (idx >= 0) {
-                const newList = [...list];
-                newList[idx] = updated;
-                return { ...prev, [ns]: newList };
-              }
-              return prev;
-            });
-          }
-          setDeploymentErrors((prev) => {
-            const next = { ...prev };
-            delete next[ns];
-            return next;
-          });
-        })
-        .catch((e: unknown) => {
-          setDeploymentErrors((prev) => ({ ...prev, [ns]: errorMessage(e) }));
-        })
-        .finally(() => {
-          setRefreshingItems((prev) => {
-            const next = new Set(prev);
-            next.delete(itemKey);
-            return next;
-          });
-        });
-    },
-    [refreshingItems, asset.ID, setRefreshingItems, setNamespaceDeploymentList, setDeploymentErrors]
-  );
-
   const refreshPodItem = useCallback(
     (ns: string, podName: string) => {
       const itemKey = `pod:${ns}/${podName}`;
@@ -921,9 +880,6 @@ export function K8sClusterPage({ asset }: Props) {
             refreshPodItem(ns, name);
             silentReloadPodDetail(ns, name);
             break;
-          case "deploy":
-            refreshDeploymentItem(ns, name);
-            break;
           case "svc":
             refreshServiceItem(ns, name);
             break;
@@ -939,7 +895,6 @@ export function K8sClusterPage({ asset }: Props) {
     [
       autoRefreshingItems,
       refreshPodItem,
-      refreshDeploymentItem,
       refreshServiceItem,
       refreshConfigMapItem,
       refreshSecretItem,
@@ -1056,7 +1011,6 @@ export function K8sClusterPage({ asset }: Props) {
   ]);
 
   const refreshPodItemRef = useRef(refreshPodItem);
-  const refreshDeploymentItemRef = useRef(refreshDeploymentItem);
   const refreshServiceItemRef = useRef(refreshServiceItem);
   const refreshConfigMapItemRef = useRef(refreshConfigMapItem);
   const refreshSecretItemRef = useRef(refreshSecretItem);
@@ -1064,7 +1018,6 @@ export function K8sClusterPage({ asset }: Props) {
 
   useEffect(() => {
     refreshPodItemRef.current = refreshPodItem;
-    refreshDeploymentItemRef.current = refreshDeploymentItem;
     refreshServiceItemRef.current = refreshServiceItem;
     refreshConfigMapItemRef.current = refreshConfigMapItem;
     refreshSecretItemRef.current = refreshSecretItem;
@@ -1088,9 +1041,6 @@ export function K8sClusterPage({ asset }: Props) {
           case "pod":
             refreshPodItemRef.current(ns, name);
             silentReloadPodDetailRef.current(ns, name);
-            break;
-          case "deploy":
-            refreshDeploymentItemRef.current(ns, name);
             break;
           case "svc":
             refreshServiceItemRef.current(ns, name);
@@ -1294,7 +1244,8 @@ export function K8sClusterPage({ asset }: Props) {
         actions={<SidebarRefreshButton onClick={refreshInfo} loading={refreshing} />}
       >
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
-          <p className="px-2 pb-1 text-xs text-muted-foreground">v{info.version}</p>
+          {/* GitVersion 自带 v 前缀（v1.31.5+k3s1），此处不再补 v，避免显示成 vv。 */}
+          <p className="px-2 pb-1 text-xs text-muted-foreground">{info.version}</p>
           <div
             className={`flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs cursor-pointer mb-0.5 ${
               activeTabId === "overview" ? "bg-muted font-medium" : "hover:bg-muted/50"
@@ -1526,22 +1477,6 @@ export function K8sClusterPage({ asset }: Props) {
                                                   title={t("asset.k8sPodLogs")}
                                                 >
                                                   <ScrollText className="h-3 w-3" />
-                                                </button>
-                                                <button
-                                                  className="ml-0.5 inline-flex items-center gap-1 rounded-sm hover:bg-muted-foreground/20 px-1 py-0.5 text-muted-foreground"
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    toggleAutoRefresh(
-                                                      `deploy:${ns.name}/${deployment.name}`,
-                                                      ns.name,
-                                                      deployment.name
-                                                    );
-                                                  }}
-                                                  title={t("action.refresh")}
-                                                >
-                                                  <RefreshCw
-                                                    className={`h-3 w-3 ${refreshingItems.has(`deploy:${ns.name}/${deployment.name}`) || autoRefreshingItems.has(`deploy:${ns.name}/${deployment.name}`) ? "animate-spin" : ""}`}
-                                                  />
                                                 </button>
                                               </div>
                                               {deploymentExpanded && (
