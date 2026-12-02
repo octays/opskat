@@ -2397,38 +2397,41 @@ export function K8sClusterPage({ asset }: Props) {
               );
             })()}
 
-          {activeTabId.startsWith("podterm:") &&
-            (() => {
-              const parts = activeTabId.split(":");
+          {/* 终端/文件面板常挂隐藏：内 tab 是条件挂载，切走即卸载会把终端会话停掉、
+              传输取消，切回再重建（会话丢失）。这里对每个打开的 podterm:/podfile:
+              tab 都保持挂载，仅用 hidden 隐藏非激活项——会话、xterm 回滚缓冲、
+              传输进度全部原样保留；关闭 tab 才真正卸载（后端会话随之停止）。 */}
+          {innerTabs
+            .filter((tb) => tb.id.startsWith("podterm:") || tb.id.startsWith("podfile:"))
+            .map((tb) => {
+              const parts = tb.id.split(":");
+              const kind = parts[0];
               const ns = parts[1];
               const podName = parts.slice(2).join(":");
               const detail = podDetails[`${ns}/${podName}`];
               if (!detail) return null;
+              const active = activeTabId === tb.id;
               return (
-                <div className="h-full flex flex-col p-4">
-                  <K8sPodTerminal assetId={asset.ID} namespace={ns} podName={podName} containers={detail.containers} />
+                <div key={tb.id} className={active ? "h-full flex flex-col p-4" : "hidden"}>
+                  {kind === "podterm" ? (
+                    <K8sPodTerminal
+                      assetId={asset.ID}
+                      namespace={ns}
+                      podName={podName}
+                      containers={detail.containers}
+                      active={active}
+                    />
+                  ) : (
+                    <K8sPodFilesPanel
+                      assetId={asset.ID}
+                      namespace={ns}
+                      podName={podName}
+                      containers={detail.containers}
+                    />
+                  )}
                 </div>
               );
-            })()}
-
-          {activeTabId.startsWith("podfile:") &&
-            (() => {
-              const parts = activeTabId.split(":");
-              const ns = parts[1];
-              const podName = parts.slice(2).join(":");
-              const detail = podDetails[`${ns}/${podName}`];
-              if (!detail) return null;
-              return (
-                <div className="h-full flex flex-col p-4">
-                  <K8sPodFilesPanel
-                    assetId={asset.ID}
-                    namespace={ns}
-                    podName={podName}
-                    containers={detail.containers}
-                  />
-                </div>
-              );
-            })()}
+            })}
 
           {activeTabId.startsWith("log-deploy:") &&
             (() => {

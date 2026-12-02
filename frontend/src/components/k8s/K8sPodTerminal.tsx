@@ -17,6 +17,8 @@ export interface K8sPodTerminalProps {
   namespace: string;
   podName: string;
   containers: { name: string }[];
+  /** 面板常挂隐藏（切 tab 不卸载）；从隐藏切回激活时补一次 fit。 */
+  active: boolean;
 }
 
 function base64ToBytes(b64: string): Uint8Array {
@@ -30,7 +32,7 @@ function base64ToBytes(b64: string): Uint8Array {
  * Pod 容器交互式终端（kubectl exec -it /bin/sh）。容器可在面板内切换——切换即
  * 重开会话；会话结束（退出/断连）在终端里提示，面板保持可切换容器重开。
  */
-export function K8sPodTerminal({ assetId, namespace, podName, containers }: K8sPodTerminalProps) {
+export function K8sPodTerminal({ assetId, namespace, podName, containers, active }: K8sPodTerminalProps) {
   const { t } = useTranslation();
   const [container, setContainer] = useState(containers[0]?.name || "");
   const [error, setError] = useState<string | null>(null);
@@ -138,6 +140,16 @@ export function K8sPodTerminal({ assetId, namespace, podName, containers }: K8sP
       if (sessionID) StopK8sPodTerminal(sessionID);
     };
   }, [assetId, namespace, podName, container, t]);
+
+  // 从隐藏切回激活：display:none 期间尺寸为 0，重新显示后补一次 fit。
+  useEffect(() => {
+    if (!active) return;
+    try {
+      fitRef.current?.fit();
+    } catch {
+      /* 布局未就绪，resize 监听会再补 */
+    }
+  }, [active]);
 
   return (
     <div className="flex h-full flex-col gap-2">
