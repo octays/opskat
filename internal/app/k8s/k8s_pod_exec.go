@@ -3,6 +3,7 @@ package k8s
 // Pod 容器终端（kubectl exec -it）与容器文件上传/下载（kubectl cp 同款：exec + tar 流）。
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 
 	"github.com/cago-frame/cago/pkg/logger"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -143,12 +145,13 @@ func (k *K8s) podDownload(transferID string, c *k8sCallContext, namespace, pod, 
 
 	// tar 流式输出，总量未知（BytesTotal=0，前端按不确定进度渲染）。
 	tracked := transfer.NewTracker(transferID, 1, 0, emitProgress).File(path.Base(remotePath), 0)
+	var errBuf bytes.Buffer
 	err = k8spkg.ExecStream(ctx, c.kubeconfig, namespace, pod, container,
 		[]string{"tar", "cf", "-", "-C", path.Dir(remotePath), path.Base(remotePath)},
-		nil, tracked.Writer(ctx, localFile), nil, c.opts...)
+		nil, tracked.Writer(ctx, localFile), &errBuf, c.opts...)
 	if err != nil {
 		_ = os.Remove(localPath)
-		emitFinal(fmt.Errorf("下载失败（容器内需要有 tar）: %w", err))
+		emitFinal(fmt.Errorf("下载失败: %w", execErrDetail(err, errBuf.String())))
 		return
 	}
 	tracked.Done()
@@ -211,17 +214,27 @@ func (k *K8s) podUpload(transferID string, c *k8sCallContext, namespace, pod, co
 		}
 		// 容器内解包：tar xf - -C <remoteDir>。
 		trackedFile := tracker.File(filepath.Base(localPath), info.Size())
+		var errBuf bytes.Buffer
 		err = k8spkg.ExecStream(ctx, c.kubeconfig, namespace, pod, container,
 			[]string{"tar", "xf", "-", "-C", remoteDir},
-			trackedFile.Reader(ctx, file), nil, nil, c.opts...)
+			trackedFile.Reader(ctx, file), nil, &errBuf, c.opts...)
 		_ = file.Close()
 		if err != nil {
-			emitTransferFinal(transferID, fmt.Errorf("上传失败（容器内需要有 tar）: %w", err), filepath.Base(localPath))
+			emitTransferFinal(transferID, fmt.Errorf("上传失败: %w", execErrDetail(err, errBuf.String())), filepath.Base(localPath))
 			return
 		}
 		trackedFile.Done()
 	}
 	emitTransferFinal(transferID, nil, fmt.Sprintf("%d 个文件", len(localPaths)))
+}
+
+// execErrDetail 把容器内命令的 stderr（如 tar 的 "No such file or directory"）
+// 拼进错误信息；空 stderr 不加尾巴。
+func execErrDetail(err error, stderr string) error {
+	if detail := strings.TrimSpace(stderr); detail != "" {
+		return fmt.Errorf("%w (%s)", err, detail)
+	}
+	return err
 }
 
 // K8sCancelTransfer 取消一路容器文件传输。

@@ -68,7 +68,7 @@ func (s *TerminalSession) Err() error { return s.err }
 // 命令随 ctx 取消而中断。
 func ExecStream(ctx context.Context, kubeconfig, namespace, pod, container string, cmd []string,
 	stdin io.Reader, stdout, stderr io.Writer, opts ...ClientOption) error {
-	executor, err := buildExecutor(kubeconfig, namespace, pod, container, cmd, false, opts...)
+	executor, err := buildExecutor(kubeconfig, namespace, pod, container, cmd, stdin, stdout, stderr, false, opts...)
 	if err != nil {
 		return err
 	}
@@ -84,13 +84,14 @@ func StartTerminal(kubeconfig, namespace, pod, container string, cols, rows uint
 	onOutput func([]byte), onClosed func(err error), opts ...ClientOption) (*TerminalSession, error) {
 	// Rancher 同款引导：优先 bash（有 script 时经 script -q -c 包一层保证 pty 语义），
 	// 退回 /bin/sh；TERM=xterm-256color 让 vim/htop 等全彩程序正常渲染。
+	stdinReader, stdinWriter := io.Pipe()
 	executor, err := buildExecutor(kubeconfig, namespace, pod, container, []string{"/bin/sh", "-c",
 		`TERM=xterm-256color; export TERM; [ -x /bin/bash ] && ([ -x /usr/bin/script ] && /usr/bin/script -q -c "/bin/bash" /dev/null || exec /bin/bash) || exec /bin/sh`,
-	}, true, opts...)
+	}, stdinReader, writerFunc(onOutput), nil, true, opts...)
 	if err != nil {
+		_ = stdinWriter.Close()
 		return nil, err
 	}
-	stdinReader, stdinWriter := io.Pipe()
 	sizes := newSizeQueue()
 	sizes.resize(cols, rows)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -110,9 +111,18 @@ func StartTerminal(kubeconfig, namespace, pod, container string, cols, rows uint
 	return sess, nil
 }
 
+// advertisedStreams 计算 exec 请求应通告的标准流（kubectl 同款约定）：URL 参数
+// 必须与 StreamOptions 实际提供的流一致——服务端会等每个通告的流被客户端创建
+// 后才启动命令，多通告一个没人创建的流，命令永远不执行。tty 下 stderr 并入
+// stdout，不单列。
+func advertisedStreams(stdin io.Reader, stdout, stderr io.Writer, tty bool) (in, out, errOut bool) {
+	return stdin != nil, stdout != nil, stderr != nil && !tty
+}
+
 // buildExecutor 构造 exec 执行器：SPDY 优先、WebSocket 回退（kubectl 同款策略）。
 // 代理链/隧道经 ClientOption 的 Dial 注入，与其它 k8s 调用走同一条网络路径。
-func buildExecutor(kubeconfig, namespace, pod, container string, cmd []string, tty bool, opts ...ClientOption) (remotecommand.Executor, error) {
+func buildExecutor(kubeconfig, namespace, pod, container string, cmd []string,
+	stdin io.Reader, stdout, stderr io.Writer, tty bool, opts ...ClientOption) (remotecommand.Executor, error) {
 	config, err := buildRestConfig(kubeconfig, opts...)
 	if err != nil {
 		return nil, err
@@ -123,6 +133,7 @@ func buildExecutor(kubeconfig, namespace, pod, container string, cmd []string, t
 	if err != nil {
 		return nil, fmt.Errorf("create k8s clientset: %w", err)
 	}
+	stdinOn, stdoutOn, stderrOn := advertisedStreams(stdin, stdout, stderr, tty)
 	reqURL := clientset.CoreV1().RESTClient().
 		Post().
 		Resource("pods").
@@ -132,9 +143,9 @@ func buildExecutor(kubeconfig, namespace, pod, container string, cmd []string, t
 		VersionedParams(&corev1.PodExecOptions{
 			Command:   cmd,
 			Container: container,
-			Stdin:     true,
-			Stdout:    true,
-			Stderr:    !tty,
+			Stdin:     stdinOn,
+			Stdout:    stdoutOn,
+			Stderr:    stderrOn,
 			TTY:       tty,
 		}, scheme.ParameterCodec).
 		URL()

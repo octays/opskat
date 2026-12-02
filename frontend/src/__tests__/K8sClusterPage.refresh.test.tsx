@@ -184,4 +184,29 @@ describe("K8sClusterPage refresh", () => {
     expect(within(menu).getByText("sidecar")).toBeInTheDocument();
     expect(screen.queryByText("asset.k8sPodTerminal: api")).not.toBeInTheDocument();
   });
+
+  it("keeps pod detail page state when switching inner tabs and back", async () => {
+    const user = userEvent.setup();
+    vi.mocked(GetK8sClusterInfo).mockResolvedValue(JSON.stringify(clusterInfo) as never);
+    vi.mocked(GetK8sNamespaceResources).mockResolvedValue(JSON.stringify(namespaceResources) as never);
+    vi.mocked(GetK8sNamespacePods).mockResolvedValue(JSON.stringify([pod("api", "Running")]) as never);
+    vi.mocked(GetK8sPodDetail).mockResolvedValue(JSON.stringify(podDetail("api", "example/api:1")) as never);
+
+    render(<K8sClusterPage asset={assetWithID(99005)} />);
+
+    const podLabels = await screen.findAllByText("asset.k8sPods");
+    await user.click(podLabels[0]!);
+    await user.click(await screen.findByText("api"));
+
+    // 展开容器文件区块——组件内状态
+    await user.click(await screen.findByText("asset.k8sPodFiles"));
+    expect(await screen.findByRole("button", { name: "asset.k8sFileDownloadAction" })).toBeInTheDocument();
+
+    // 切到概览再切回：详情页常挂隐藏，切走时组件不卸载（jsdom 不加载 Tailwind，
+    // hidden 类不生效——以按钮仍在文档为准，若改回条件挂载这里会先消失）
+    await user.click(screen.getAllByText("asset.k8sClusterOverview")[0]!);
+    expect(screen.getByRole("button", { name: "asset.k8sFileDownloadAction" })).toBeInTheDocument();
+    await user.click(screen.getAllByText("api")[0]!);
+    expect(screen.getByRole("button", { name: "asset.k8sFileDownloadAction" })).toBeInTheDocument();
+  });
 });

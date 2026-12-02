@@ -1122,7 +1122,8 @@ export function K8sClusterPage({ asset }: Props) {
       setActiveTabId("overview");
       return;
     }
-    if (!innerTabs.some((t) => t.id === id)) {
+    const isNew = !innerTabs.some((t) => t.id === id);
+    if (isNew) {
       setInnerTabs([...innerTabs, { id, label }]);
     }
     setActiveTabId(id);
@@ -1130,7 +1131,9 @@ export function K8sClusterPage({ asset }: Props) {
       const parts = id.split(":");
       const ns = parts[1];
       const podName = parts.slice(2).join(":");
-      loadPodDetail(ns, podName, true);
+      // 新开的 tab 强制拉取；已开的只激活——loadPodDetail 缓存命中即 no-op，
+      // 不会再进 loading 态把常挂详情页（区块/传输状态）换掉。
+      loadPodDetail(ns, podName, isNew);
     }
   };
 
@@ -2268,38 +2271,42 @@ export function K8sClusterPage({ asset }: Props) {
               const err = podDetailErrors[key];
               const active = activeTabId === tb.id;
 
-              if (loading) {
-                return (
-                  <div key={tb.id} className={active ? "flex items-center justify-center h-full" : "hidden"}>
-                    <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-                  </div>
-                );
-              }
-              if (err) {
-                return (
-                  <div
-                    key={tb.id}
-                    className={active ? "flex flex-col items-center justify-center h-full gap-4 p-8" : "hidden"}
-                  >
-                    <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive max-w-md text-center">
-                      {err}
+              // loading/错误态只在还没有可展示的详情时接管——已有详情时强制刷新
+              // （切 tab/自动刷新失败）继续展示旧内容，不能把常挂页面的状态换掉。
+              if (!detail) {
+                if (loading) {
+                  return (
+                    <div key={tb.id} className={active ? "flex items-center justify-center h-full" : "hidden"}>
+                      <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                     </div>
-                    <button
-                      onClick={() => {
-                        const next = { ...podDetailErrors };
-                        delete next[key];
-                        setPodDetailErrors(next);
-                        loadPodDetail(ns, podName);
-                      }}
-                      className="inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm hover:bg-muted"
+                  );
+                }
+                if (err) {
+                  return (
+                    <div
+                      key={tb.id}
+                      className={active ? "flex flex-col items-center justify-center h-full gap-4 p-8" : "hidden"}
                     >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      {t("action.retry")}
-                    </button>
-                  </div>
-                );
+                      <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive max-w-md text-center">
+                        {err}
+                      </div>
+                      <button
+                        onClick={() => {
+                          const next = { ...podDetailErrors };
+                          delete next[key];
+                          setPodDetailErrors(next);
+                          loadPodDetail(ns, podName);
+                        }}
+                        className="inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm hover:bg-muted"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        {t("action.retry")}
+                      </button>
+                    </div>
+                  );
+                }
+                return null;
               }
-              if (!detail) return null;
 
               return (
                 <div key={tb.id} className={active ? "max-w-5xl mx-auto p-4 space-y-4" : "hidden"}>
