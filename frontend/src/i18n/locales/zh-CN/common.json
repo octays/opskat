@@ -1077,7 +1077,14 @@
       "cancelled": "已取消"
     },
     "k8sRestrictedHint": "当前身份权限受限（RBAC）：{{resources}} 不可查看，其余信息正常展示",
-    "k8sRestrictedSection": "当前身份无权限查看该资源"
+    "k8sRestrictedSection": "当前身份无权限查看该资源",
+    "k8sJobs": "Jobs",
+    "k8sCronJobs": "CronJobs",
+    "k8sDaemonSets": "DaemonSets",
+    "k8sStatefulSets": "StatefulSets",
+    "k8sRestart": "滚动重启",
+    "k8sRestartConfirm": "确定滚动重启 {{name}} 吗？其 Pod 将逐个重建。",
+    "k8sRestarted": "已触发 {{name}} 滚动重启"
   },
   "sshKey": {
     "title": "SSH 密钥",
@@ -4120,5 +4127,9 @@
     "skip": "跳过",
     "title": "目标位置已有同名项",
     "unknown": "—"
+  },
+  "common": {
+    "loading": "加载中…",
+    "empty": "暂无数据"
   }
 }

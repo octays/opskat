@@ -299,6 +299,10 @@ type NamespaceResources struct {
 	Secrets         int    `json:"secrets"`
 	PVCs            int    `json:"pvcs"`
 	ServiceAccounts int    `json:"service_accounts"`
+	Jobs            int    `json:"jobs"`
+	CronJobs        int    `json:"cronjobs"`
+	DaemonSets      int    `json:"daemonsets"`
+	StatefulSets    int    `json:"statefulsets"`
 	// Restricted 同 ClusterInfo：按资源类型降级，计数保持 0 不可信时看这里。
 	Restricted []string `json:"restricted,omitempty"`
 }
@@ -386,6 +390,35 @@ func GetNamespaceResources(ctx context.Context, kubeconfig, namespace string, op
 		}
 	} else {
 		res.ServiceAccounts = len(saList.Items)
+	}
+
+	if jobList, err := clientset.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{}); err == nil {
+		res.Jobs = len(jobList.Items)
+	} else if note, degraded := restrictedNote("jobs", err); degraded {
+		res.Restricted = append(res.Restricted, note)
+	} else {
+		return nil, fmt.Errorf("list jobs: %w", err)
+	}
+	if cronList, err := clientset.BatchV1().CronJobs(namespace).List(ctx, metav1.ListOptions{}); err == nil {
+		res.CronJobs = len(cronList.Items)
+	} else if note, degraded := restrictedNote("cronjobs", err); degraded {
+		res.Restricted = append(res.Restricted, note)
+	} else {
+		return nil, fmt.Errorf("list cronjobs: %w", err)
+	}
+	if dsList, err := clientset.AppsV1().DaemonSets(namespace).List(ctx, metav1.ListOptions{}); err == nil {
+		res.DaemonSets = len(dsList.Items)
+	} else if note, degraded := restrictedNote("daemonsets", err); degraded {
+		res.Restricted = append(res.Restricted, note)
+	} else {
+		return nil, fmt.Errorf("list daemonsets: %w", err)
+	}
+	if stsList, err := clientset.AppsV1().StatefulSets(namespace).List(ctx, metav1.ListOptions{}); err == nil {
+		res.StatefulSets = len(stsList.Items)
+	} else if note, degraded := restrictedNote("statefulsets", err); degraded {
+		res.Restricted = append(res.Restricted, note)
+	} else {
+		return nil, fmt.Errorf("list statefulsets: %w", err)
 	}
 
 	return res, nil

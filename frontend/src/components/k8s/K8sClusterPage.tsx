@@ -14,11 +14,12 @@ import {
   ChevronRight,
   ChevronDown,
   FolderOpen,
+  RotateCw,
   ScrollText,
   Terminal as TerminalIcon,
 } from "lucide-react";
 import type * as asset_entity from "@bindings/github.com/octays/opskat/internal/model/entity/asset_entity/models";
-import { GetK8sClusterInfo } from "@clients/k8s";
+import { GetK8sClusterInfo, RestartK8sWorkload } from "@clients/k8s";
 import {
   GetK8sNamespaceResources,
   GetK8sNamespacePods,
@@ -40,6 +41,9 @@ import { K8sCodeBlock } from "./K8sCodeBlock";
 import { K8sLogsPanel } from "./K8sLogsPanel";
 import { K8sPodTerminal } from "./K8sPodTerminal";
 import { K8sPodFilesPanel } from "./K8sPodFilesPanel";
+import { K8sWorkloadsSection } from "./K8sWorkloadsSection";
+import { WORKLOAD_KINDS } from "./cluster/resourceTypes";
+import type { WorkloadKind } from "./cluster/types";
 import type { LogTabState, LogTabStateUpdate } from "./k8sLogState";
 import { getK8sStatusColor, getContainerStateColor, statusVariantToClass } from "./utils";
 import { ResourceSearchInput } from "./cluster/ResourceSearchInput";
@@ -58,6 +62,8 @@ import type {
 } from "./cluster/types";
 import { ConfigMapDetailView, SecretDetailView, ServiceDetailView } from "./cluster/ResourceDetailViews";
 import { errorMessage } from "@/lib/errorMessage";
+import { notifySuccess } from "@/lib/notify";
+import { toast } from "sonner";
 import { AsyncState } from "@/components/common/AsyncState";
 import { PanelSidebar, SidebarRefreshButton } from "@/components/common/PanelSidebar";
 
@@ -125,6 +131,7 @@ export function K8sClusterPage({ asset }: Props) {
     new Set(initialSnapshot?.expandedConfigMaps || [])
   );
   const [expandedSecrets, setExpandedSecrets] = useState<Set<string>>(new Set(initialSnapshot?.expandedSecrets || []));
+  const [expandedWorkloads, setExpandedWorkloads] = useState<Set<string>>(new Set());
   const [expandedDeploymentItems, setExpandedDeploymentItems] = useState<Set<string>>(
     new Set(initialSnapshot?.expandedDeploymentItems || [])
   );
@@ -1467,6 +1474,33 @@ export function K8sClusterPage({ asset }: Props) {
                                                   className="ml-1 inline-flex items-center gap-1 rounded-sm hover:bg-muted-foreground/20 px-1 py-0.5 text-muted-foreground"
                                                   onClick={(e) => {
                                                     e.stopPropagation();
+                                                    if (
+                                                      !window.confirm(
+                                                        t("asset.k8sRestartConfirm", { name: deployment.name })
+                                                      )
+                                                    )
+                                                      return;
+                                                    void RestartK8sWorkload(
+                                                      asset.ID,
+                                                      ns.name,
+                                                      "deployments",
+                                                      deployment.name
+                                                    )
+                                                      .then(() =>
+                                                        notifySuccess(
+                                                          t("asset.k8sRestarted", { name: deployment.name })
+                                                        )
+                                                      )
+                                                      .catch((err: unknown) => toast.error(errorMessage(err)));
+                                                  }}
+                                                  title={t("asset.k8sRestart")}
+                                                >
+                                                  <RotateCw className="h-3 w-3" />
+                                                </button>
+                                                <button
+                                                  className="ml-1 inline-flex items-center gap-1 rounded-sm hover:bg-muted-foreground/20 px-1 py-0.5 text-muted-foreground"
+                                                  onClick={(e) => {
+                                                    e.stopPropagation();
                                                     const firstPod = deployment.pods[0]?.name || "";
                                                     const id = `log-deploy:${ns.name}:${deployment.name}` as InnerTabId;
                                                     const label = `${t("asset.k8sPodLogs")}: ${deployment.name}`;
@@ -1937,6 +1971,43 @@ export function K8sClusterPage({ asset }: Props) {
                                           </div>
                                         ))}
                                       </div>
+                                    )}
+                                  </div>
+                                );
+                              }
+                              if (WORKLOAD_KINDS.includes(rt.key as WorkloadKind)) {
+                                const wKind = rt.key as WorkloadKind;
+                                const wExpanded = expandedWorkloads.has(`${wKind}:${ns.name}`);
+                                return (
+                                  <div key={rt.key}>
+                                    <div
+                                      className="flex items-center gap-1.5 pl-8 pr-2 py-1 rounded-md text-xs cursor-pointer hover:bg-muted/50"
+                                      onClick={() =>
+                                        setExpandedWorkloads((prev) => {
+                                          const next = new Set(prev);
+                                          const key = `${wKind}:${ns.name}`;
+                                          if (next.has(key)) next.delete(key);
+                                          else next.add(key);
+                                          return next;
+                                        })
+                                      }
+                                    >
+                                      {wExpanded ? (
+                                        <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                      ) : (
+                                        <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                      )}
+                                      <rt.icon className="h-3 w-3 shrink-0 text-muted-foreground" style={{}} />
+                                      <span className="truncate">{t(rt.labelKey)}</span>
+                                      <span className="ml-auto text-[11px] text-muted-foreground">{count}</span>
+                                    </div>
+                                    {wExpanded && (
+                                      <K8sWorkloadsSection
+                                        assetId={asset.ID}
+                                        namespace={ns.name}
+                                        kind={wKind}
+                                        onOpenPod={(podNs, podName) => openTab(`pod:${podNs}:${podName}`, podName)}
+                                      />
                                     )}
                                   </div>
                                 );

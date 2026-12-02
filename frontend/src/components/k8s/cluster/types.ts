@@ -23,6 +23,10 @@ export interface NamespaceResourcesData {
   secrets: number;
   pvcs: number;
   service_accounts: number;
+  jobs: number;
+  cronjobs: number;
+  daemonsets: number;
+  statefulsets: number;
   /** 被 RBAC 拒绝的资源类型（"pods"/"secrets"…），对应计数不可信（显示 —）。 */
   restricted?: string[];
 }
@@ -157,3 +161,16 @@ export interface PodDetail {
   annotations: Record<string, string>;
   yaml: string;
 }
+
+/** Job/CronJob/DaemonSet/StatefulSet 的统一列表形态（与后端 WorkloadListItem 对应）。 */
+export interface WorkloadListItem {
+  kind: string;
+  name: string;
+  namespace: string;
+  ready: string;
+  detail?: string;
+  age: string;
+  pods?: PodListItem[];
+}
+
+export type WorkloadKind = "jobs" | "cronjobs" | "daemonsets" | "statefulsets";

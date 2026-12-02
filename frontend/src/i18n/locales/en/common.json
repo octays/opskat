@@ -1077,7 +1077,14 @@
       "cancelled": "cancelled"
     },
     "k8sRestrictedHint": "Restricted by RBAC: {{resources}} not viewable; the rest is shown as available",
-    "k8sRestrictedSection": "No permission to view this resource for the current identity"
+    "k8sRestrictedSection": "No permission to view this resource for the current identity",
+    "k8sJobs": "Jobs",
+    "k8sCronJobs": "CronJobs",
+    "k8sDaemonSets": "DaemonSets",
+    "k8sStatefulSets": "StatefulSets",
+    "k8sRestart": "Rolling restart",
+    "k8sRestartConfirm": "Rolling restart {{name}}? Its pods will be recreated one by one.",
+    "k8sRestarted": "Rolling restart triggered for {{name}}"
   },
   "sshKey": {
     "title": "SSH Keys",
@@ -4120,5 +4127,9 @@
     "skip": "Skip",
     "title": "An item with this name already exists",
     "unknown": "—"
+  },
+  "common": {
+    "loading": "Loading…",
+    "empty": "No data"
   }
 }

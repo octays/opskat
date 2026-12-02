@@ -105,6 +105,28 @@ func (k *K8s) GetK8sNamespacePods(assetID int64, namespace string) (string, erro
 	})
 }
 
+// GetK8sNamespaceWorkloads 列出命名空间内指定类别的工作负载（Job/CronJob/
+// DaemonSet/StatefulSet），kind 见 k8spkg.Kind*。
+func (k *K8s) GetK8sNamespaceWorkloads(assetID int64, namespace, kind string) (string, error) {
+	if kind == "" {
+		return "", fmt.Errorf("invalid request: kind is required")
+	}
+	return k.runK8sCall(assetID, "get K8S namespace workloads", func(ctx context.Context, c *k8sCallContext) (any, error) {
+		return k8spkg.GetNamespaceWorkloads(ctx, c.kubeconfig, namespace, kind, c.opts...)
+	})
+}
+
+// RestartK8sWorkload 对 Deployment/DaemonSet/StatefulSet 执行 rollout restart。
+func (k *K8s) RestartK8sWorkload(assetID int64, namespace, kind, name string) error {
+	ctx, cancel := context.WithTimeout(k.ctx, 30*time.Second)
+	defer cancel()
+	c, err := k.loadK8sCall(ctx, assetID)
+	if err != nil {
+		return err
+	}
+	return k8spkg.RestartWorkload(ctx, c.kubeconfig, namespace, kind, name, c.opts...)
+}
+
 func (k *K8s) GetK8sNamespaceDeployments(assetID int64, namespace string) (string, error) {
 	return k.runK8sCall(assetID, "get K8S namespace deployments", func(ctx context.Context, c *k8sCallContext) (any, error) {
 		return k8spkg.GetNamespaceDeployments(ctx, c.kubeconfig, namespace, c.opts...)
