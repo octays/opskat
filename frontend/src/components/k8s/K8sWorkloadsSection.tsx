@@ -16,9 +16,9 @@ export interface K8sWorkloadsSectionProps {
 }
 
 /**
- * Job/CronJob/DaemonSet/StatefulSet 的通用列表：加载一次、按需刷新；行内展开
- * 该工作负载匹配的 Pod（点 Pod 打开详情）。四类共用同一形态（后端
- * WorkloadListItem），与 pods/deployments 的专属分支解耦。
+ * Job/CronJob/DaemonSet/StatefulSet 的通用树状列表。层级由后端按
+ * ownerReferences 还原：CronJob → Job → Pod 三层，DaemonSet/StatefulSet →
+ * Pod 两层；行上的展开箭头按是否有子层出现。点 Pod 打开详情。
  */
 export function K8sWorkloadsSection({ assetId, namespace, kind, onOpenPod }: K8sWorkloadsSectionProps) {
   const { t } = useTranslation();
@@ -26,28 +26,21 @@ export function K8sWorkloadsSection({ assetId, namespace, kind, onOpenPod }: K8s
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
+  const fetchList = () =>
+    GetK8sNamespaceWorkloads(assetId, namespace, kind).then((result: string) => {
+      setItems(JSON.parse(result) as WorkloadListItem[]);
+    });
+
   const retry = () => {
     setError(null);
     setItems(null);
-    GetK8sNamespaceWorkloads(assetId, namespace, kind)
-      .then((result: string) => {
-        setItems(JSON.parse(result) as WorkloadListItem[]);
-      })
-      .catch((e: unknown) => {
-        setError(errorMessage(e));
-      });
+    fetchList().catch((e: unknown) => setError(errorMessage(e)));
   };
 
-  // 按 (assetId, namespace, kind) 重建：key 变化即重置为加载态（组件由父层以
-  // key={kind:ns} 挂载，状态重置交给 remount，effect 只负责首载与手动重试）。
+  // 按 (assetId, namespace, kind) 首载；组件由父层以稳定 key 挂载，切换即 remount。
   useEffect(() => {
-    GetK8sNamespaceWorkloads(assetId, namespace, kind)
-      .then((result: string) => {
-        setItems(JSON.parse(result) as WorkloadListItem[]);
-      })
-      .catch((e: unknown) => {
-        setError(errorMessage(e));
-      });
+    fetchList().catch((e: unknown) => setError(errorMessage(e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 首载语义，重试走 retry
   }, [assetId, namespace, kind]);
 
   if (error) {
@@ -69,58 +62,68 @@ export function K8sWorkloadsSection({ assetId, namespace, kind, onOpenPod }: K8s
     );
   }
 
-  const toggle = (name: string) => {
+  const toggle = (key: string) => {
     setExpanded((prev) => {
       const next = new Set(prev);
-      if (next.has(name)) next.delete(name);
-      else next.add(name);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   };
 
-  return (
-    <div className="space-y-0.5 pb-1">
-      {items.length === 0 && <div className="px-3 py-1 text-xs text-muted-foreground">{t("common.empty")}</div>}
-      {items.map((w) => (
-        <div key={w.name}>
-          <div
-            className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-muted/50 cursor-pointer"
-            onClick={() => w.pods && w.pods.length > 0 && toggle(w.name)}
-          >
-            {(kind === "daemonsets" || kind === "statefulsets") && (
-              <button
-                className="rounded p-0.5 hover:bg-accent hover:text-accent-foreground"
-                title={t("asset.k8sRestart")}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (!window.confirm(t("asset.k8sRestartConfirm", { name: w.name }))) return;
-                  RestartK8sWorkload(assetId, namespace, kind, w.name)
-                    .then(() => notifySuccess(t("asset.k8sRestarted", { name: w.name })))
-                    .catch((err: unknown) => toast.error(errorMessage(err)));
-                }}
-              >
-                <RotateCw className="h-3 w-3" />
-              </button>
-            )}
-            {w.pods && w.pods.length > 0 ? (
-              expanded.has(w.name) ? (
-                <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
-              ) : (
-                <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-              )
+  const restart = (w: WorkloadListItem) => {
+    if (!window.confirm(t("asset.k8sRestartConfirm", { name: w.name }))) return;
+    RestartK8sWorkload(assetId, namespace, kind, w.name)
+      .then(() => notifySuccess(t("asset.k8sRestarted", { name: w.name })))
+      .catch((err: unknown) => toast.error(errorMessage(err)));
+  };
+
+  const childCount = (w: WorkloadListItem) => (w.pods?.length || 0) + (w.jobs?.length || 0);
+
+  const renderRow = (w: WorkloadListItem, depth: number, expandKey: string) => {
+    const hasChildren = childCount(w) > 0;
+    const open = expanded.has(expandKey);
+    return (
+      <div key={expandKey}>
+        <div
+          className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-muted/50 cursor-pointer"
+          style={{ paddingLeft: `${8 + depth * 14}px` }}
+          onClick={() => hasChildren && toggle(expandKey)}
+        >
+          {hasChildren ? (
+            open ? (
+              <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
             ) : (
-              <span className="w-3" />
-            )}
-            <span className="min-w-0 flex-1 truncate font-mono">{w.name}</span>
-            {w.detail && <span className="shrink-0 text-[11px] text-muted-foreground">{w.detail}</span>}
-            <span className="shrink-0 font-mono text-[11px] tabular-nums">{w.ready}</span>
-            <span className="shrink-0 text-[11px] text-muted-foreground">{w.age}</span>
-          </div>
-          {expanded.has(w.name) &&
-            w.pods?.map((pod) => (
+              <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+            )
+          ) : (
+            <span className="w-3 shrink-0" />
+          )}
+          <span className="min-w-0 flex-1 truncate font-mono">{w.name}</span>
+          {w.detail && <span className="shrink-0 text-[11px] text-muted-foreground">{w.detail}</span>}
+          <span className="shrink-0 font-mono text-[11px] tabular-nums">{w.ready}</span>
+          <span className="shrink-0 text-[11px] text-muted-foreground">{w.age}</span>
+          {(kind === "daemonsets" || kind === "statefulsets") && depth === 0 && (
+            <button
+              className="rounded p-0.5 hover:bg-accent hover:text-accent-foreground"
+              title={t("asset.k8sRestart")}
+              onClick={(e) => {
+                e.stopPropagation();
+                restart(w);
+              }}
+            >
+              <RotateCw className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+        {open && (
+          <div>
+            {w.jobs?.map((job) => renderRow(job, depth + 1, `${expandKey}/job:${job.name}`))}
+            {w.pods?.map((pod) => (
               <div
-                key={pod.name}
-                className="ml-8 flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] hover:bg-muted/50 cursor-pointer"
+                key={`${expandKey}/pod:${pod.name}`}
+                className="flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] hover:bg-muted/50 cursor-pointer"
+                style={{ paddingLeft: `${8 + (depth + 1) * 14}px` }}
                 onClick={() => onOpenPod?.(namespace, pod.name)}
               >
                 <span
@@ -130,8 +133,16 @@ export function K8sWorkloadsSection({ assetId, namespace, kind, onOpenPod }: K8s
                 <span className="shrink-0 text-muted-foreground">{pod.status}</span>
               </div>
             ))}
-        </div>
-      ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-0.5 pb-1">
+      {items.length === 0 && <div className="px-3 py-1 text-xs text-muted-foreground">{t("common.empty")}</div>}
+      {items.map((w) => renderRow(w, 0, w.name))}
     </div>
   );
 }

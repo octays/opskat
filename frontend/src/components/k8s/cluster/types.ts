@@ -171,6 +171,11 @@ export interface WorkloadListItem {
   detail?: string;
   age: string;
   pods?: PodListItem[];
+  /** CronJob 创建的 Job（树状展开中间层）。 */
+  jobs?: WorkloadListItem[];
+  /** controller ownerReference（Job→CronJob）。 */
+  ownerName?: string;
+  ownerKind?: string;
 }
 
 export type WorkloadKind = "jobs" | "cronjobs" | "daemonsets" | "statefulsets";
