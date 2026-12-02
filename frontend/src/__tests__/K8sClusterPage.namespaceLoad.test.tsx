@@ -46,6 +46,33 @@ describe("K8sClusterPage sidebar namespace load state", () => {
     expect(within(sidebar).queryByText("vv1.31.5+k3s1")).not.toBeInTheDocument();
   });
 
+  it("collapses the namespaces section in the sidebar", async () => {
+    const user = userEvent.setup();
+    vi.mocked(GetK8sClusterInfo).mockResolvedValue(JSON.stringify(clusterInfo) as never);
+    vi.mocked(GetK8sNamespaceResources).mockResolvedValue(JSON.stringify(namespaceResources) as never);
+
+    render(
+      <K8sClusterPage
+        asset={{ ID: 99103, Name: "k8s", Type: "k8s", Config: '{"namespace":"default"}' } as asset_entity.Asset}
+      />
+    );
+
+    const sidebar = await screen.findByTestId("k8s-sidebar");
+    expect(within(sidebar).getByText("default")).toBeInTheDocument();
+
+    // 点「命名空间」分组头：整个命名空间列表折叠
+    await user.click(within(sidebar).getByText("asset.k8sNamespaces"));
+    expect(within(sidebar).queryByText("default")).not.toBeInTheDocument();
+
+    // 概览与节点分组不受影响
+    expect(within(sidebar).getByText("asset.k8sClusterOverview")).toBeInTheDocument();
+    expect(within(sidebar).getByText("asset.k8sNodes")).toBeInTheDocument();
+
+    // 再点一次展开
+    await user.click(within(sidebar).getByText("asset.k8sNamespaces"));
+    expect(within(sidebar).getByText("default")).toBeInTheDocument();
+  });
+
   it("shows the namespace failure reason with a retry in the sidebar, and retry reloads it", async () => {
     const user = userEvent.setup();
     vi.mocked(GetK8sClusterInfo).mockResolvedValue(JSON.stringify(clusterInfo) as never);

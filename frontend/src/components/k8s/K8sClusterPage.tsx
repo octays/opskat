@@ -86,6 +86,8 @@ interface K8sPageSnapshot {
   innerTabs: InnerTab[];
   activeTabId: InnerTabId;
   expandedNodes: boolean;
+  /** 命名空间分组整体折叠（列表收起，只留分组头）。 */
+  namespacesCollapsed: boolean;
   expandedNamespaces: string[];
   expandedPods: string[];
   expandedDeployments: string[];
@@ -127,6 +129,7 @@ export function K8sClusterPage({ asset }: Props) {
   );
   const [activeTabId, setActiveTabId] = useState<InnerTabId>(initialSnapshot?.activeTabId || "overview");
   const [expandedNodes, setExpandedNodes] = useState(initialSnapshot?.expandedNodes || false);
+  const [namespacesCollapsed, setNamespacesCollapsed] = useState(initialSnapshot?.namespacesCollapsed || false);
   const [expandedNamespaces, setExpandedNamespaces] = useState<Set<string>>(
     new Set(initialSnapshot?.expandedNamespaces || [])
   );
@@ -980,6 +983,7 @@ export function K8sClusterPage({ asset }: Props) {
       innerTabs,
       activeTabId,
       expandedNodes,
+      namespacesCollapsed,
       expandedNamespaces: [...expandedNamespaces],
       expandedPods: [...expandedPods],
       expandedDeployments: [...expandedDeployments],
@@ -1004,6 +1008,7 @@ export function K8sClusterPage({ asset }: Props) {
     innerTabs,
     activeTabId,
     expandedNodes,
+    namespacesCollapsed,
     expandedNamespaces,
     expandedPods,
     expandedDeployments,
@@ -1276,7 +1281,11 @@ export function K8sClusterPage({ asset }: Props) {
             className="flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs cursor-pointer hover:bg-muted/50"
             onClick={() => setExpandedNodes(!expandedNodes)}
           >
-            <span className="text-[11px] w-3">{expandedNodes ? "\u25BC" : "\u25B6"}</span>
+            {expandedNodes ? (
+              <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+            ) : (
+              <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+            )}
             <Box className="h-3.5 w-3.5" />
             {t("asset.k8sNodes")}
             <span className="ml-auto text-[11px] text-muted-foreground">{info.nodes.length}</span>
@@ -1299,694 +1308,716 @@ export function K8sClusterPage({ asset }: Props) {
               </div>
             ))}
 
-          <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs text-muted-foreground/70 mt-1">
+          <div
+            className="flex items-center gap-1.5 px-2 py-1.5 rounded-md text-xs cursor-pointer hover:bg-muted/50 mt-1"
+            onClick={() => setNamespacesCollapsed((v) => !v)}
+          >
+            {namespacesCollapsed ? (
+              <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+            ) : (
+              <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+            )}
             <Layers className="h-3.5 w-3.5" />
             {t("asset.k8sNamespaces")}
-            <span className="ml-auto text-[11px]">{info.namespaces.length}</span>
+            <span className="ml-auto text-[11px] text-muted-foreground">{info.namespaces.length}</span>
           </div>
-          {info.namespaces.map((ns) => (
-            <div key={ns.name}>
-              <div
-                className="flex items-center gap-1.5 pl-6 pr-2 py-1.5 rounded-md text-xs cursor-pointer hover:bg-muted/50"
-                onClick={() => toggleNamespace(ns.name)}
-              >
-                <span className="text-[11px] w-3 translate-x-[-2px]">
-                  {expandedNamespaces.has(ns.name) ? "\u25BC" : "\u25B6"}
-                </span>
-                <span className="truncate">{ns.name}</span>
-              </div>
-              {expandedNamespaces.has(ns.name) && (
-                <div className="ml-3">
-                  {(loadingNamespaces.has(ns.name) || namespaceErrors[ns.name]) && (
-                    <AsyncState
-                      status={loadingNamespaces.has(ns.name) ? "loading" : "error"}
-                      error={namespaceErrors[ns.name]}
-                      onRetry={() => retryNamespace(ns.name)}
-                      className="items-start py-1 pl-8 pr-2 text-left"
-                    />
-                  )}
-                  {namespaceResources[ns.name] &&
-                    (() => {
-                      return (
-                        <>
-                          {namespaceResources[ns.name].restricted &&
-                            namespaceResources[ns.name].restricted!.length > 0 && (
-                              <div className="px-2 pb-1 text-[11px] text-muted-foreground">
-                                {t("asset.k8sRestrictedHint", {
-                                  resources: namespaceResources[ns.name].restricted!.join(", "),
-                                })}
-                              </div>
-                            )}
-                          {RESOURCE_TYPES.filter((rt) => (namespaceResources[ns.name][rt.key] as number) > 0).map(
-                            (rt) => {
-                              const count = namespaceResources[ns.name][rt.key] as number;
-                              const isPods = rt.key === "pods";
-                              const isDeployments = rt.key === "deployments";
-                              const isServices = rt.key === "services";
-                              const isConfigMaps = rt.key === "config_maps";
-                              const isSecrets = rt.key === "secrets";
-                              const podsExpanded = expandedPods.has(ns.name);
-                              const deploymentsExpanded = expandedDeployments.has(ns.name);
-                              const servicesExpanded = expandedServices.has(ns.name);
-                              const configMapsExpanded = expandedConfigMaps.has(ns.name);
-                              const secretsExpanded = expandedSecrets.has(ns.name);
-                              if (isDeployments) {
-                                const deployments = namespaceDeploymentList[ns.name];
-                                const deploymentsQuery = (resourceSearch[`deployments:${ns.name}`] || "")
-                                  .trim()
-                                  .toLowerCase();
-                                const visibleDeployments = deploymentsQuery
-                                  ? deployments?.filter((deployment) =>
-                                      deploymentMatchesSearch(deployment, deploymentsQuery)
-                                    )
-                                  : deployments;
-                                const displayCount =
-                                  deploymentsQuery && deployments ? visibleDeployments?.length || 0 : count;
-                                return (
-                                  <div key={rt.key}>
-                                    <div
-                                      className="flex items-center gap-1.5 pl-8 pr-2 py-1 rounded-md text-xs cursor-pointer hover:bg-muted/50"
-                                      onClick={() => toggleDeployments(ns.name)}
-                                    >
-                                      {deploymentsExpanded ? (
-                                        <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
-                                      ) : (
-                                        <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-                                      )}
-                                      <rt.icon className="h-3 w-3 shrink-0 text-muted-foreground" style={{}} />
-                                      <span className="truncate">{t(rt.labelKey)}</span>
-                                      <span className="ml-auto text-[11px] text-muted-foreground">{displayCount}</span>
-                                    </div>
-                                    {deploymentsExpanded && (
-                                      <div className="ml-3">
-                                        <ResourceSearchInput
-                                          value={resourceSearch[`deployments:${ns.name}`] || ""}
-                                          onChange={(v) =>
-                                            setResourceSearch((prev) => ({
-                                              ...prev,
-                                              [`deployments:${ns.name}`]: v,
-                                            }))
-                                          }
-                                          placeholder={t("asset.search")}
-                                        />
-                                        {loadingDeployments.has(ns.name) && (
-                                          <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
-                                            <Loader2 className="h-3 w-3 animate-spin" />
-                                            {t("asset.k8sLoadingDeployments")}
-                                          </div>
+          {!namespacesCollapsed &&
+            info.namespaces.map((ns) => (
+              <div key={ns.name}>
+                <div
+                  className="flex items-center gap-1.5 pl-6 pr-2 py-1.5 rounded-md text-xs cursor-pointer hover:bg-muted/50"
+                  onClick={() => toggleNamespace(ns.name)}
+                >
+                  <span className="text-[11px] w-3 translate-x-[-2px]">
+                    {expandedNamespaces.has(ns.name) ? "\u25BC" : "\u25B6"}
+                  </span>
+                  <span className="truncate">{ns.name}</span>
+                </div>
+                {expandedNamespaces.has(ns.name) && (
+                  <div className="ml-3">
+                    {(loadingNamespaces.has(ns.name) || namespaceErrors[ns.name]) && (
+                      <AsyncState
+                        status={loadingNamespaces.has(ns.name) ? "loading" : "error"}
+                        error={namespaceErrors[ns.name]}
+                        onRetry={() => retryNamespace(ns.name)}
+                        className="items-start py-1 pl-8 pr-2 text-left"
+                      />
+                    )}
+                    {namespaceResources[ns.name] &&
+                      (() => {
+                        return (
+                          <>
+                            {namespaceResources[ns.name].restricted &&
+                              namespaceResources[ns.name].restricted!.length > 0 && (
+                                <div className="px-2 pb-1 text-[11px] text-muted-foreground">
+                                  {t("asset.k8sRestrictedHint", {
+                                    resources: namespaceResources[ns.name].restricted!.join(", "),
+                                  })}
+                                </div>
+                              )}
+                            {RESOURCE_TYPES.filter((rt) => (namespaceResources[ns.name][rt.key] as number) > 0).map(
+                              (rt) => {
+                                const count = namespaceResources[ns.name][rt.key] as number;
+                                const isPods = rt.key === "pods";
+                                const isDeployments = rt.key === "deployments";
+                                const isServices = rt.key === "services";
+                                const isConfigMaps = rt.key === "config_maps";
+                                const isSecrets = rt.key === "secrets";
+                                const podsExpanded = expandedPods.has(ns.name);
+                                const deploymentsExpanded = expandedDeployments.has(ns.name);
+                                const servicesExpanded = expandedServices.has(ns.name);
+                                const configMapsExpanded = expandedConfigMaps.has(ns.name);
+                                const secretsExpanded = expandedSecrets.has(ns.name);
+                                if (isDeployments) {
+                                  const deployments = namespaceDeploymentList[ns.name];
+                                  const deploymentsQuery = (resourceSearch[`deployments:${ns.name}`] || "")
+                                    .trim()
+                                    .toLowerCase();
+                                  const visibleDeployments = deploymentsQuery
+                                    ? deployments?.filter((deployment) =>
+                                        deploymentMatchesSearch(deployment, deploymentsQuery)
+                                      )
+                                    : deployments;
+                                  const displayCount =
+                                    deploymentsQuery && deployments ? visibleDeployments?.length || 0 : count;
+                                  return (
+                                    <div key={rt.key}>
+                                      <div
+                                        className="flex items-center gap-1.5 pl-8 pr-2 py-1 rounded-md text-xs cursor-pointer hover:bg-muted/50"
+                                        onClick={() => toggleDeployments(ns.name)}
+                                      >
+                                        {deploymentsExpanded ? (
+                                          <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                        ) : (
+                                          <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
                                         )}
-                                        {deploymentErrors[ns.name] && (
-                                          <div
-                                            className="flex items-start gap-1 pl-12 pr-2 py-1 text-xs text-destructive cursor-pointer"
-                                            title={deploymentErrors[ns.name]}
-                                            onClick={() => {
-                                              const next = { ...deploymentErrors };
-                                              delete next[ns.name];
-                                              setDeploymentErrors(next);
-                                              loadDeployments(ns.name);
-                                            }}
-                                          >
-                                            <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
-                                            <span>{t("asset.k8sNamespaceResourceError")}</span>
-                                          </div>
-                                        )}
-                                        {visibleDeployments?.length === 0 && (
-                                          <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
-                                            {t("asset.k8sNoDeployments")}
-                                          </div>
-                                        )}
-                                        {visibleDeployments?.map((deployment) => {
-                                          const deploymentKey = `${ns.name}/${deployment.name}`;
-                                          const deploymentExpanded = expandedDeploymentItems.has(deploymentKey);
-                                          const visiblePods = deploymentsQuery
-                                            ? deployment.pods.filter((pod) => podMatchesSearch(pod, deploymentsQuery))
-                                            : deployment.pods;
-                                          return (
-                                            <div key={deployment.name}>
-                                              <div
-                                                className="flex items-center gap-1.5 pl-12 pr-2 py-1 rounded-md text-xs cursor-pointer hover:bg-muted/50"
-                                                onClick={() => toggleDeploymentItem(ns.name, deployment.name)}
-                                              >
-                                                {deploymentExpanded ? (
-                                                  <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
-                                                ) : (
-                                                  <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-                                                )}
-                                                <span className="w-1.5 h-1.5 rounded-full bg-info shrink-0" />
-                                                <span className="truncate">{deployment.name}</span>
-                                                <span className="ml-auto text-[11px] text-muted-foreground">
-                                                  {deployment.ready}
-                                                </span>
-                                                <button
-                                                  className="ml-1 inline-flex items-center gap-1 rounded-sm hover:bg-muted-foreground/20 px-1 py-0.5 text-muted-foreground"
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    if (
-                                                      !window.confirm(
-                                                        t("asset.k8sRestartConfirm", { name: deployment.name })
-                                                      )
-                                                    )
-                                                      return;
-                                                    void RestartK8sWorkload(
-                                                      asset.ID,
-                                                      ns.name,
-                                                      "deployments",
-                                                      deployment.name
-                                                    )
-                                                      .then(() =>
-                                                        notifySuccess(
-                                                          t("asset.k8sRestarted", { name: deployment.name })
+                                        <rt.icon className="h-3 w-3 shrink-0 text-muted-foreground" style={{}} />
+                                        <span className="truncate">{t(rt.labelKey)}</span>
+                                        <span className="ml-auto text-[11px] text-muted-foreground">
+                                          {displayCount}
+                                        </span>
+                                      </div>
+                                      {deploymentsExpanded && (
+                                        <div className="ml-3">
+                                          <ResourceSearchInput
+                                            value={resourceSearch[`deployments:${ns.name}`] || ""}
+                                            onChange={(v) =>
+                                              setResourceSearch((prev) => ({
+                                                ...prev,
+                                                [`deployments:${ns.name}`]: v,
+                                              }))
+                                            }
+                                            placeholder={t("asset.search")}
+                                          />
+                                          {loadingDeployments.has(ns.name) && (
+                                            <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
+                                              <Loader2 className="h-3 w-3 animate-spin" />
+                                              {t("asset.k8sLoadingDeployments")}
+                                            </div>
+                                          )}
+                                          {deploymentErrors[ns.name] && (
+                                            <div
+                                              className="flex items-start gap-1 pl-12 pr-2 py-1 text-xs text-destructive cursor-pointer"
+                                              title={deploymentErrors[ns.name]}
+                                              onClick={() => {
+                                                const next = { ...deploymentErrors };
+                                                delete next[ns.name];
+                                                setDeploymentErrors(next);
+                                                loadDeployments(ns.name);
+                                              }}
+                                            >
+                                              <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
+                                              <span>{t("asset.k8sNamespaceResourceError")}</span>
+                                            </div>
+                                          )}
+                                          {visibleDeployments?.length === 0 && (
+                                            <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
+                                              {t("asset.k8sNoDeployments")}
+                                            </div>
+                                          )}
+                                          {visibleDeployments?.map((deployment) => {
+                                            const deploymentKey = `${ns.name}/${deployment.name}`;
+                                            const deploymentExpanded = expandedDeploymentItems.has(deploymentKey);
+                                            const visiblePods = deploymentsQuery
+                                              ? deployment.pods.filter((pod) => podMatchesSearch(pod, deploymentsQuery))
+                                              : deployment.pods;
+                                            return (
+                                              <div key={deployment.name}>
+                                                <div
+                                                  className="flex items-center gap-1.5 pl-12 pr-2 py-1 rounded-md text-xs cursor-pointer hover:bg-muted/50"
+                                                  onClick={() => toggleDeploymentItem(ns.name, deployment.name)}
+                                                >
+                                                  {deploymentExpanded ? (
+                                                    <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                                  ) : (
+                                                    <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                                  )}
+                                                  <span className="w-1.5 h-1.5 rounded-full bg-info shrink-0" />
+                                                  <span className="truncate">{deployment.name}</span>
+                                                  <span className="ml-auto text-[11px] text-muted-foreground">
+                                                    {deployment.ready}
+                                                  </span>
+                                                  <button
+                                                    className="ml-1 inline-flex items-center gap-1 rounded-sm hover:bg-muted-foreground/20 px-1 py-0.5 text-muted-foreground"
+                                                    onClick={(e) => {
+                                                      e.stopPropagation();
+                                                      if (
+                                                        !window.confirm(
+                                                          t("asset.k8sRestartConfirm", { name: deployment.name })
                                                         )
                                                       )
-                                                      .catch((err: unknown) => toast.error(errorMessage(err)));
-                                                  }}
-                                                  title={t("asset.k8sRestart")}
-                                                >
-                                                  <RotateCw className="h-3 w-3" />
-                                                </button>
-                                                <button
-                                                  className="ml-1 inline-flex items-center gap-1 rounded-sm hover:bg-muted-foreground/20 px-1 py-0.5 text-muted-foreground"
-                                                  onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    const firstPod = deployment.pods[0]?.name || "";
-                                                    const id = `log-deploy:${ns.name}:${deployment.name}` as InnerTabId;
-                                                    const label = `${t("asset.k8sPodLogs")}: ${deployment.name}`;
-                                                    if (!innerTabs.some((t) => t.id === id)) {
-                                                      setInnerTabs((prev) => [...prev, { id, label }]);
-                                                      setLogTabStates((prev) => ({
-                                                        ...prev,
-                                                        [id]: {
-                                                          logStreamID: null,
-                                                          logContainer: "",
-                                                          logTailLines: 200,
-                                                          logError: null,
-                                                          currentPod: firstPod,
-                                                          logBuffers: {},
-                                                        },
-                                                      }));
-                                                    }
-                                                    setActiveTabId(id);
-                                                    if (firstPod) {
-                                                      loadPodDetail(ns.name, firstPod);
-                                                    }
-                                                  }}
-                                                  title={t("asset.k8sPodLogs")}
-                                                >
-                                                  <ScrollText className="h-3 w-3" />
-                                                </button>
-                                              </div>
-                                              {deploymentExpanded && (
-                                                <>
-                                                  {visiblePods.length === 0 && (
-                                                    <div className="flex items-center gap-1.5 pl-20 pr-2 py-1 text-xs text-muted-foreground">
-                                                      {t("asset.k8sNoPods")}
-                                                    </div>
-                                                  )}
-                                                  {visiblePods.map((pod) => (
-                                                    <div
-                                                      key={pod.name}
-                                                      className={`flex items-center gap-1.5 pl-20 pr-2 py-1 rounded-md text-xs cursor-pointer ml-1 ${
-                                                        activeTabId === `pod:${ns.name}:${pod.name}`
-                                                          ? "bg-muted font-medium"
-                                                          : "hover:bg-muted/50"
-                                                      }`}
-                                                      onClick={() => openTab(`pod:${ns.name}:${pod.name}`, pod.name)}
-                                                    >
-                                                      <span
-                                                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                                          pod.status === "Running"
-                                                            ? "bg-success"
-                                                            : pod.status === "Pending"
-                                                              ? "bg-warning"
-                                                              : "bg-destructive"
+                                                        return;
+                                                      void RestartK8sWorkload(
+                                                        asset.ID,
+                                                        ns.name,
+                                                        "deployments",
+                                                        deployment.name
+                                                      )
+                                                        .then(() =>
+                                                          notifySuccess(
+                                                            t("asset.k8sRestarted", { name: deployment.name })
+                                                          )
+                                                        )
+                                                        .catch((err: unknown) => toast.error(errorMessage(err)));
+                                                    }}
+                                                    title={t("asset.k8sRestart")}
+                                                  >
+                                                    <RotateCw className="h-3 w-3" />
+                                                  </button>
+                                                  <button
+                                                    className="ml-1 inline-flex items-center gap-1 rounded-sm hover:bg-muted-foreground/20 px-1 py-0.5 text-muted-foreground"
+                                                    onClick={(e) => {
+                                                      e.stopPropagation();
+                                                      const firstPod = deployment.pods[0]?.name || "";
+                                                      const id =
+                                                        `log-deploy:${ns.name}:${deployment.name}` as InnerTabId;
+                                                      const label = `${t("asset.k8sPodLogs")}: ${deployment.name}`;
+                                                      if (!innerTabs.some((t) => t.id === id)) {
+                                                        setInnerTabs((prev) => [...prev, { id, label }]);
+                                                        setLogTabStates((prev) => ({
+                                                          ...prev,
+                                                          [id]: {
+                                                            logStreamID: null,
+                                                            logContainer: "",
+                                                            logTailLines: 200,
+                                                            logError: null,
+                                                            currentPod: firstPod,
+                                                            logBuffers: {},
+                                                          },
+                                                        }));
+                                                      }
+                                                      setActiveTabId(id);
+                                                      if (firstPod) {
+                                                        loadPodDetail(ns.name, firstPod);
+                                                      }
+                                                    }}
+                                                    title={t("asset.k8sPodLogs")}
+                                                  >
+                                                    <ScrollText className="h-3 w-3" />
+                                                  </button>
+                                                </div>
+                                                {deploymentExpanded && (
+                                                  <>
+                                                    {visiblePods.length === 0 && (
+                                                      <div className="flex items-center gap-1.5 pl-20 pr-2 py-1 text-xs text-muted-foreground">
+                                                        {t("asset.k8sNoPods")}
+                                                      </div>
+                                                    )}
+                                                    {visiblePods.map((pod) => (
+                                                      <div
+                                                        key={pod.name}
+                                                        className={`flex items-center gap-1.5 pl-20 pr-2 py-1 rounded-md text-xs cursor-pointer ml-1 ${
+                                                          activeTabId === `pod:${ns.name}:${pod.name}`
+                                                            ? "bg-muted font-medium"
+                                                            : "hover:bg-muted/50"
                                                         }`}
-                                                      />
-                                                      <span className="truncate">{pod.name}</span>
-                                                      <button
-                                                        className="ml-auto inline-flex items-center gap-1 rounded-sm hover:bg-muted-foreground/20 px-1 py-0.5 text-muted-foreground"
-                                                        onClick={(e) => {
-                                                          e.stopPropagation();
-                                                          toggleAutoRefresh(
-                                                            `pod:${ns.name}/${pod.name}`,
-                                                            ns.name,
-                                                            pod.name
-                                                          );
-                                                        }}
-                                                        title={t("action.refresh")}
+                                                        onClick={() => openTab(`pod:${ns.name}:${pod.name}`, pod.name)}
                                                       >
-                                                        <RefreshCw
-                                                          className={`h-3 w-3 ${refreshingItems.has(`pod:${ns.name}/${pod.name}`) || autoRefreshingItems.has(`pod:${ns.name}/${pod.name}`) ? "animate-spin" : ""}`}
+                                                        <span
+                                                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                                            pod.status === "Running"
+                                                              ? "bg-success"
+                                                              : pod.status === "Pending"
+                                                                ? "bg-warning"
+                                                                : "bg-destructive"
+                                                          }`}
                                                         />
-                                                      </button>
-                                                    </div>
-                                                  ))}
-                                                </>
-                                              )}
+                                                        <span className="truncate">{pod.name}</span>
+                                                        <button
+                                                          className="ml-auto inline-flex items-center gap-1 rounded-sm hover:bg-muted-foreground/20 px-1 py-0.5 text-muted-foreground"
+                                                          onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            toggleAutoRefresh(
+                                                              `pod:${ns.name}/${pod.name}`,
+                                                              ns.name,
+                                                              pod.name
+                                                            );
+                                                          }}
+                                                          title={t("action.refresh")}
+                                                        >
+                                                          <RefreshCw
+                                                            className={`h-3 w-3 ${refreshingItems.has(`pod:${ns.name}/${pod.name}`) || autoRefreshingItems.has(`pod:${ns.name}/${pod.name}`) ? "animate-spin" : ""}`}
+                                                          />
+                                                        </button>
+                                                      </div>
+                                                    ))}
+                                                  </>
+                                                )}
+                                              </div>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                }
+                                if (isPods) {
+                                  const pods = namespacePodList[ns.name];
+                                  const podsQuery = (resourceSearch[`pods:${ns.name}`] || "").trim().toLowerCase();
+                                  const visiblePods = podsQuery
+                                    ? pods?.filter((pod) => podMatchesSearch(pod, podsQuery))
+                                    : pods;
+                                  const displayCount = podsQuery && pods ? visiblePods?.length || 0 : count;
+                                  return (
+                                    <div key={rt.key}>
+                                      <div
+                                        className="flex items-center gap-1.5 pl-8 pr-2 py-1 rounded-md text-xs cursor-pointer hover:bg-muted/50"
+                                        onClick={() => togglePods(ns.name)}
+                                      >
+                                        {podsExpanded ? (
+                                          <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                        ) : (
+                                          <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                        )}
+                                        <rt.icon className="h-3 w-3 shrink-0 text-muted-foreground" style={{}} />
+                                        <span className="truncate">{t(rt.labelKey)}</span>
+                                        <span className="ml-auto text-[11px] text-muted-foreground">
+                                          {displayCount}
+                                        </span>
+                                      </div>
+                                      {podsExpanded && (
+                                        <div className="ml-3">
+                                          <ResourceSearchInput
+                                            value={resourceSearch[`pods:${ns.name}`] || ""}
+                                            onChange={(v) =>
+                                              setResourceSearch((prev) => ({
+                                                ...prev,
+                                                [`pods:${ns.name}`]: v,
+                                              }))
+                                            }
+                                            placeholder={t("asset.search")}
+                                          />
+                                          {loadingPods.has(ns.name) && (
+                                            <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
+                                              <Loader2 className="h-3 w-3 animate-spin" />
+                                              {t("asset.k8sLoadingPods")}
                                             </div>
-                                          );
-                                        })}
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              }
-                              if (isPods) {
-                                const pods = namespacePodList[ns.name];
-                                const podsQuery = (resourceSearch[`pods:${ns.name}`] || "").trim().toLowerCase();
-                                const visiblePods = podsQuery
-                                  ? pods?.filter((pod) => podMatchesSearch(pod, podsQuery))
-                                  : pods;
-                                const displayCount = podsQuery && pods ? visiblePods?.length || 0 : count;
-                                return (
-                                  <div key={rt.key}>
-                                    <div
-                                      className="flex items-center gap-1.5 pl-8 pr-2 py-1 rounded-md text-xs cursor-pointer hover:bg-muted/50"
-                                      onClick={() => togglePods(ns.name)}
-                                    >
-                                      {podsExpanded ? (
-                                        <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
-                                      ) : (
-                                        <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-                                      )}
-                                      <rt.icon className="h-3 w-3 shrink-0 text-muted-foreground" style={{}} />
-                                      <span className="truncate">{t(rt.labelKey)}</span>
-                                      <span className="ml-auto text-[11px] text-muted-foreground">{displayCount}</span>
-                                    </div>
-                                    {podsExpanded && (
-                                      <div className="ml-3">
-                                        <ResourceSearchInput
-                                          value={resourceSearch[`pods:${ns.name}`] || ""}
-                                          onChange={(v) =>
-                                            setResourceSearch((prev) => ({
-                                              ...prev,
-                                              [`pods:${ns.name}`]: v,
-                                            }))
-                                          }
-                                          placeholder={t("asset.search")}
-                                        />
-                                        {loadingPods.has(ns.name) && (
-                                          <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
-                                            <Loader2 className="h-3 w-3 animate-spin" />
-                                            {t("asset.k8sLoadingPods")}
-                                          </div>
-                                        )}
-                                        {podErrors[ns.name] && (
-                                          <div
-                                            className="flex items-start gap-1 pl-12 pr-2 py-1 text-xs text-destructive cursor-pointer"
-                                            title={podErrors[ns.name]}
-                                            onClick={() => {
-                                              const next = { ...podErrors };
-                                              delete next[ns.name];
-                                              setPodErrors(next);
-                                              loadPods(ns.name);
-                                            }}
-                                          >
-                                            <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
-                                            <span>{t("asset.k8sNamespaceResourceError")}</span>
-                                          </div>
-                                        )}
-                                        {visiblePods?.length === 0 && (
-                                          <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
-                                            {t("asset.k8sNoPods")}
-                                          </div>
-                                        )}
-                                        {visiblePods?.map((pod) => (
-                                          <div
-                                            key={pod.name}
-                                            className={`flex items-center gap-1.5 pl-12 pr-2 py-1 rounded-md text-xs cursor-pointer ml-1 ${
-                                              activeTabId === `pod:${ns.name}:${pod.name}`
-                                                ? "bg-muted font-medium"
-                                                : "hover:bg-muted/50"
-                                            }`}
-                                            onClick={() => openTab(`pod:${ns.name}:${pod.name}`, pod.name)}
-                                          >
-                                            <span
-                                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                                pod.status === "Running"
-                                                  ? "bg-success"
-                                                  : pod.status === "Pending"
-                                                    ? "bg-warning"
-                                                    : "bg-destructive"
+                                          )}
+                                          {podErrors[ns.name] && (
+                                            <div
+                                              className="flex items-start gap-1 pl-12 pr-2 py-1 text-xs text-destructive cursor-pointer"
+                                              title={podErrors[ns.name]}
+                                              onClick={() => {
+                                                const next = { ...podErrors };
+                                                delete next[ns.name];
+                                                setPodErrors(next);
+                                                loadPods(ns.name);
+                                              }}
+                                            >
+                                              <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
+                                              <span>{t("asset.k8sNamespaceResourceError")}</span>
+                                            </div>
+                                          )}
+                                          {visiblePods?.length === 0 && (
+                                            <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
+                                              {t("asset.k8sNoPods")}
+                                            </div>
+                                          )}
+                                          {visiblePods?.map((pod) => (
+                                            <div
+                                              key={pod.name}
+                                              className={`flex items-center gap-1.5 pl-12 pr-2 py-1 rounded-md text-xs cursor-pointer ml-1 ${
+                                                activeTabId === `pod:${ns.name}:${pod.name}`
+                                                  ? "bg-muted font-medium"
+                                                  : "hover:bg-muted/50"
                                               }`}
-                                            />
-                                            <span className="truncate">{pod.name}</span>
-                                            <button
-                                              className="ml-auto inline-flex items-center gap-1 rounded-sm hover:bg-muted-foreground/20 px-1 py-0.5 text-muted-foreground"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                toggleAutoRefresh(`pod:${ns.name}/${pod.name}`, ns.name, pod.name);
-                                              }}
-                                              title={t("action.refresh")}
+                                              onClick={() => openTab(`pod:${ns.name}:${pod.name}`, pod.name)}
                                             >
-                                              <RefreshCw
-                                                className={`h-3 w-3 ${refreshingItems.has(`pod:${ns.name}/${pod.name}`) || autoRefreshingItems.has(`pod:${ns.name}/${pod.name}`) ? "animate-spin" : ""}`}
+                                              <span
+                                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                                  pod.status === "Running"
+                                                    ? "bg-success"
+                                                    : pod.status === "Pending"
+                                                      ? "bg-warning"
+                                                      : "bg-destructive"
+                                                }`}
                                               />
-                                            </button>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              }
-                              if (isServices) {
-                                const services = namespaceServiceList[ns.name];
-                                const svcQuery = (resourceSearch[`services:${ns.name}`] || "").trim().toLowerCase();
-                                const visibleServices = svcQuery
-                                  ? services?.filter((svc) => serviceMatchesSearch(svc, svcQuery))
-                                  : services;
-                                const displayCount = svcQuery && services ? visibleServices?.length || 0 : count;
-                                return (
-                                  <div key={rt.key}>
-                                    <div
-                                      className="flex items-center gap-1.5 pl-8 pr-2 py-1 rounded-md text-xs cursor-pointer hover:bg-muted/50"
-                                      onClick={() => toggleServices(ns.name)}
-                                    >
-                                      {servicesExpanded ? (
-                                        <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
-                                      ) : (
-                                        <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                              <span className="truncate">{pod.name}</span>
+                                              <button
+                                                className="ml-auto inline-flex items-center gap-1 rounded-sm hover:bg-muted-foreground/20 px-1 py-0.5 text-muted-foreground"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  toggleAutoRefresh(`pod:${ns.name}/${pod.name}`, ns.name, pod.name);
+                                                }}
+                                                title={t("action.refresh")}
+                                              >
+                                                <RefreshCw
+                                                  className={`h-3 w-3 ${refreshingItems.has(`pod:${ns.name}/${pod.name}`) || autoRefreshingItems.has(`pod:${ns.name}/${pod.name}`) ? "animate-spin" : ""}`}
+                                                />
+                                              </button>
+                                            </div>
+                                          ))}
+                                        </div>
                                       )}
-                                      <rt.icon className="h-3 w-3 shrink-0 text-muted-foreground" style={{}} />
-                                      <span className="truncate">{t(rt.labelKey)}</span>
-                                      <span className="ml-auto text-[11px] text-muted-foreground">{displayCount}</span>
                                     </div>
-                                    {servicesExpanded && (
-                                      <div className="ml-3">
-                                        <ResourceSearchInput
-                                          value={resourceSearch[`services:${ns.name}`] || ""}
-                                          onChange={(v) =>
-                                            setResourceSearch((prev) => ({
-                                              ...prev,
-                                              [`services:${ns.name}`]: v,
-                                            }))
-                                          }
-                                          placeholder={t("asset.search")}
+                                  );
+                                }
+                                if (isServices) {
+                                  const services = namespaceServiceList[ns.name];
+                                  const svcQuery = (resourceSearch[`services:${ns.name}`] || "").trim().toLowerCase();
+                                  const visibleServices = svcQuery
+                                    ? services?.filter((svc) => serviceMatchesSearch(svc, svcQuery))
+                                    : services;
+                                  const displayCount = svcQuery && services ? visibleServices?.length || 0 : count;
+                                  return (
+                                    <div key={rt.key}>
+                                      <div
+                                        className="flex items-center gap-1.5 pl-8 pr-2 py-1 rounded-md text-xs cursor-pointer hover:bg-muted/50"
+                                        onClick={() => toggleServices(ns.name)}
+                                      >
+                                        {servicesExpanded ? (
+                                          <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                        ) : (
+                                          <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                        )}
+                                        <rt.icon className="h-3 w-3 shrink-0 text-muted-foreground" style={{}} />
+                                        <span className="truncate">{t(rt.labelKey)}</span>
+                                        <span className="ml-auto text-[11px] text-muted-foreground">
+                                          {displayCount}
+                                        </span>
+                                      </div>
+                                      {servicesExpanded && (
+                                        <div className="ml-3">
+                                          <ResourceSearchInput
+                                            value={resourceSearch[`services:${ns.name}`] || ""}
+                                            onChange={(v) =>
+                                              setResourceSearch((prev) => ({
+                                                ...prev,
+                                                [`services:${ns.name}`]: v,
+                                              }))
+                                            }
+                                            placeholder={t("asset.search")}
+                                          />
+                                          {loadingServices.has(ns.name) && (
+                                            <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
+                                              <Loader2 className="h-3 w-3 animate-spin" />
+                                              {t("asset.k8sLoadingServices")}
+                                            </div>
+                                          )}
+                                          {serviceErrors[ns.name] && (
+                                            <div
+                                              className="flex items-start gap-1 pl-12 pr-2 py-1 text-xs text-destructive cursor-pointer"
+                                              title={serviceErrors[ns.name]}
+                                              onClick={() => {
+                                                const next = { ...serviceErrors };
+                                                delete next[ns.name];
+                                                setServiceErrors(next);
+                                                loadServices(ns.name);
+                                              }}
+                                            >
+                                              <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
+                                              <span>{t("asset.k8sNamespaceResourceError")}</span>
+                                            </div>
+                                          )}
+                                          {visibleServices?.length === 0 && (
+                                            <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
+                                              {t("asset.k8sNoServices")}
+                                            </div>
+                                          )}
+                                          {visibleServices?.map((svc) => (
+                                            <div
+                                              key={svc.name}
+                                              className={`flex items-center gap-1.5 pl-12 pr-2 py-1 rounded-md text-xs cursor-pointer ml-1 ${
+                                                activeTabId === `svc:${ns.name}:${svc.name}`
+                                                  ? "bg-muted font-medium"
+                                                  : "hover:bg-muted/50"
+                                              }`}
+                                              onClick={() => openTab(`svc:${ns.name}:${svc.name}`, svc.name)}
+                                            >
+                                              <Container className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                              <span className="truncate">{svc.name}</span>
+                                              <span className="ml-auto text-[11px] text-muted-foreground">
+                                                {svc.type}
+                                              </span>
+                                              <button
+                                                className="ml-0.5 inline-flex items-center gap-1 rounded-sm hover:bg-muted-foreground/20 px-1 py-0.5 text-muted-foreground"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  toggleAutoRefresh(`svc:${ns.name}/${svc.name}`, ns.name, svc.name);
+                                                }}
+                                                title={t("action.refresh")}
+                                              >
+                                                <RefreshCw
+                                                  className={`h-3 w-3 ${refreshingItems.has(`svc:${ns.name}/${svc.name}`) || autoRefreshingItems.has(`svc:${ns.name}/${svc.name}`) ? "animate-spin" : ""}`}
+                                                />
+                                              </button>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                }
+                                if (isConfigMaps) {
+                                  const configmaps = namespaceConfigMapList[ns.name];
+                                  const cmQuery = (resourceSearch[`config_maps:${ns.name}`] || "").trim().toLowerCase();
+                                  const visibleConfigMaps = cmQuery
+                                    ? configmaps?.filter((cm) => configMapMatchesSearch(cm, cmQuery))
+                                    : configmaps;
+                                  const displayCount = cmQuery && configmaps ? visibleConfigMaps?.length || 0 : count;
+                                  return (
+                                    <div key={rt.key}>
+                                      <div
+                                        className="flex items-center gap-1.5 pl-8 pr-2 py-1 rounded-md text-xs cursor-pointer hover:bg-muted/50"
+                                        onClick={() => toggleConfigMaps(ns.name)}
+                                      >
+                                        {configMapsExpanded ? (
+                                          <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                        ) : (
+                                          <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                        )}
+                                        <rt.icon className="h-3 w-3 shrink-0 text-muted-foreground" style={{}} />
+                                        <span className="truncate">{t(rt.labelKey)}</span>
+                                        <span className="ml-auto text-[11px] text-muted-foreground">
+                                          {displayCount}
+                                        </span>
+                                      </div>
+                                      {configMapsExpanded && (
+                                        <div className="ml-3">
+                                          <ResourceSearchInput
+                                            value={resourceSearch[`config_maps:${ns.name}`] || ""}
+                                            onChange={(v) =>
+                                              setResourceSearch((prev) => ({
+                                                ...prev,
+                                                [`config_maps:${ns.name}`]: v,
+                                              }))
+                                            }
+                                            placeholder={t("asset.search")}
+                                          />
+                                          {loadingConfigMaps.has(ns.name) && (
+                                            <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
+                                              <Loader2 className="h-3 w-3 animate-spin" />
+                                              {t("asset.k8sLoadingConfigMaps")}
+                                            </div>
+                                          )}
+                                          {configMapErrors[ns.name] && (
+                                            <div
+                                              className="flex items-start gap-1 pl-12 pr-2 py-1 text-xs text-destructive cursor-pointer"
+                                              title={configMapErrors[ns.name]}
+                                              onClick={() => {
+                                                const next = { ...configMapErrors };
+                                                delete next[ns.name];
+                                                setConfigMapErrors(next);
+                                                loadConfigMaps(ns.name);
+                                              }}
+                                            >
+                                              <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
+                                              <span>{t("asset.k8sNamespaceResourceError")}</span>
+                                            </div>
+                                          )}
+                                          {visibleConfigMaps?.length === 0 && (
+                                            <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
+                                              {t("asset.k8sNoConfigMaps")}
+                                            </div>
+                                          )}
+                                          {visibleConfigMaps?.map((cm) => (
+                                            <div
+                                              key={cm.name}
+                                              className={`flex items-center gap-1.5 pl-12 pr-2 py-1 rounded-md text-xs cursor-pointer ml-1 ${
+                                                activeTabId === `cm:${ns.name}:${cm.name}`
+                                                  ? "bg-muted font-medium"
+                                                  : "hover:bg-muted/50"
+                                              }`}
+                                              onClick={() => openTab(`cm:${ns.name}:${cm.name}`, cm.name)}
+                                            >
+                                              <FileText className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                              <span className="truncate">{cm.name}</span>
+                                              <button
+                                                className="ml-auto inline-flex items-center gap-1 rounded-sm hover:bg-muted-foreground/20 px-1 py-0.5 text-muted-foreground"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  toggleAutoRefresh(`cm:${ns.name}/${cm.name}`, ns.name, cm.name);
+                                                }}
+                                                title={t("action.refresh")}
+                                              >
+                                                <RefreshCw
+                                                  className={`h-3 w-3 ${refreshingItems.has(`cm:${ns.name}/${cm.name}`) || autoRefreshingItems.has(`cm:${ns.name}/${cm.name}`) ? "animate-spin" : ""}`}
+                                                />
+                                              </button>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                }
+                                if (isSecrets) {
+                                  const secrets = namespaceSecretList[ns.name];
+                                  const secretQuery = (resourceSearch[`secrets:${ns.name}`] || "").trim().toLowerCase();
+                                  const visibleSecrets = secretQuery
+                                    ? secrets?.filter((s) => secretMatchesSearch(s, secretQuery))
+                                    : secrets;
+                                  const displayCount = secretQuery && secrets ? visibleSecrets?.length || 0 : count;
+                                  return (
+                                    <div key={rt.key}>
+                                      <div
+                                        className="flex items-center gap-1.5 pl-8 pr-2 py-1 rounded-md text-xs cursor-pointer hover:bg-muted/50"
+                                        onClick={() => toggleSecrets(ns.name)}
+                                      >
+                                        {secretsExpanded ? (
+                                          <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                        ) : (
+                                          <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                        )}
+                                        <rt.icon className="h-3 w-3 shrink-0 text-muted-foreground" style={{}} />
+                                        <span className="truncate">{t(rt.labelKey)}</span>
+                                        <span className="ml-auto text-[11px] text-muted-foreground">
+                                          {displayCount}
+                                        </span>
+                                      </div>
+                                      {secretsExpanded && (
+                                        <div className="ml-3">
+                                          <ResourceSearchInput
+                                            value={resourceSearch[`secrets:${ns.name}`] || ""}
+                                            onChange={(v) =>
+                                              setResourceSearch((prev) => ({
+                                                ...prev,
+                                                [`secrets:${ns.name}`]: v,
+                                              }))
+                                            }
+                                            placeholder={t("asset.search")}
+                                          />
+                                          {loadingSecrets.has(ns.name) && (
+                                            <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
+                                              <Loader2 className="h-3 w-3 animate-spin" />
+                                              {t("asset.k8sLoadingSecrets")}
+                                            </div>
+                                          )}
+                                          {secretErrors[ns.name] && (
+                                            <div
+                                              className="flex items-start gap-1 pl-12 pr-2 py-1 text-xs text-destructive cursor-pointer"
+                                              title={secretErrors[ns.name]}
+                                              onClick={() => {
+                                                const next = { ...secretErrors };
+                                                delete next[ns.name];
+                                                setSecretErrors(next);
+                                                loadSecrets(ns.name);
+                                              }}
+                                            >
+                                              <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
+                                              <span>{t("asset.k8sNamespaceResourceError")}</span>
+                                            </div>
+                                          )}
+                                          {visibleSecrets?.length === 0 && (
+                                            <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
+                                              {t("asset.k8sNoSecrets")}
+                                            </div>
+                                          )}
+                                          {visibleSecrets?.map((s) => (
+                                            <div
+                                              key={s.name}
+                                              className={`flex items-center gap-1.5 pl-12 pr-2 py-1 rounded-md text-xs cursor-pointer ml-1 ${
+                                                activeTabId === `secret:${ns.name}:${s.name}`
+                                                  ? "bg-muted font-medium"
+                                                  : "hover:bg-muted/50"
+                                              }`}
+                                              onClick={() => openTab(`secret:${ns.name}:${s.name}`, s.name)}
+                                            >
+                                              <Key className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                              <span className="truncate">{s.name}</span>
+                                              <span className="ml-auto text-[11px] text-muted-foreground">
+                                                {s.type}
+                                              </span>
+                                              <button
+                                                className="ml-0.5 inline-flex items-center gap-1 rounded-sm hover:bg-muted-foreground/20 px-1 py-0.5 text-muted-foreground"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  toggleAutoRefresh(`secret:${ns.name}/${s.name}`, ns.name, s.name);
+                                                }}
+                                                title={t("action.refresh")}
+                                              >
+                                                <RefreshCw
+                                                  className={`h-3 w-3 ${refreshingItems.has(`secret:${ns.name}/${s.name}`) || autoRefreshingItems.has(`secret:${ns.name}/${s.name}`) ? "animate-spin" : ""}`}
+                                                />
+                                              </button>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                }
+                                if (WORKLOAD_KINDS.includes(rt.key as WorkloadKind)) {
+                                  const wKind = rt.key as WorkloadKind;
+                                  const wExpanded = expandedWorkloads.has(`${wKind}:${ns.name}`);
+                                  return (
+                                    <div key={rt.key}>
+                                      <div
+                                        className="flex items-center gap-1.5 pl-8 pr-2 py-1 rounded-md text-xs cursor-pointer hover:bg-muted/50"
+                                        onClick={() =>
+                                          setExpandedWorkloads((prev) => {
+                                            const next = new Set(prev);
+                                            const key = `${wKind}:${ns.name}`;
+                                            if (next.has(key)) next.delete(key);
+                                            else next.add(key);
+                                            return next;
+                                          })
+                                        }
+                                      >
+                                        {wExpanded ? (
+                                          <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                        ) : (
+                                          <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                        )}
+                                        <rt.icon className="h-3 w-3 shrink-0 text-muted-foreground" style={{}} />
+                                        <span className="truncate">{t(rt.labelKey)}</span>
+                                        <span className="ml-auto text-[11px] text-muted-foreground">{count}</span>
+                                      </div>
+                                      {wExpanded && (
+                                        <K8sWorkloadsSection
+                                          assetId={asset.ID}
+                                          namespace={ns.name}
+                                          kind={wKind}
+                                          onOpenPod={(podNs, podName) => openTab(`pod:${podNs}:${podName}`, podName)}
+                                          onOpenLogs={(podNs, podName) => {
+                                            openLogTab(podNs, podName, "");
+                                            loadPodDetail(podNs, podName);
+                                          }}
                                         />
-                                        {loadingServices.has(ns.name) && (
-                                          <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
-                                            <Loader2 className="h-3 w-3 animate-spin" />
-                                            {t("asset.k8sLoadingServices")}
-                                          </div>
-                                        )}
-                                        {serviceErrors[ns.name] && (
-                                          <div
-                                            className="flex items-start gap-1 pl-12 pr-2 py-1 text-xs text-destructive cursor-pointer"
-                                            title={serviceErrors[ns.name]}
-                                            onClick={() => {
-                                              const next = { ...serviceErrors };
-                                              delete next[ns.name];
-                                              setServiceErrors(next);
-                                              loadServices(ns.name);
-                                            }}
-                                          >
-                                            <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
-                                            <span>{t("asset.k8sNamespaceResourceError")}</span>
-                                          </div>
-                                        )}
-                                        {visibleServices?.length === 0 && (
-                                          <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
-                                            {t("asset.k8sNoServices")}
-                                          </div>
-                                        )}
-                                        {visibleServices?.map((svc) => (
-                                          <div
-                                            key={svc.name}
-                                            className={`flex items-center gap-1.5 pl-12 pr-2 py-1 rounded-md text-xs cursor-pointer ml-1 ${
-                                              activeTabId === `svc:${ns.name}:${svc.name}`
-                                                ? "bg-muted font-medium"
-                                                : "hover:bg-muted/50"
-                                            }`}
-                                            onClick={() => openTab(`svc:${ns.name}:${svc.name}`, svc.name)}
-                                          >
-                                            <Container className="h-3 w-3 shrink-0 text-muted-foreground" />
-                                            <span className="truncate">{svc.name}</span>
-                                            <span className="ml-auto text-[11px] text-muted-foreground">
-                                              {svc.type}
-                                            </span>
-                                            <button
-                                              className="ml-0.5 inline-flex items-center gap-1 rounded-sm hover:bg-muted-foreground/20 px-1 py-0.5 text-muted-foreground"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                toggleAutoRefresh(`svc:${ns.name}/${svc.name}`, ns.name, svc.name);
-                                              }}
-                                              title={t("action.refresh")}
-                                            >
-                                              <RefreshCw
-                                                className={`h-3 w-3 ${refreshingItems.has(`svc:${ns.name}/${svc.name}`) || autoRefreshingItems.has(`svc:${ns.name}/${svc.name}`) ? "animate-spin" : ""}`}
-                                              />
-                                            </button>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              }
-                              if (isConfigMaps) {
-                                const configmaps = namespaceConfigMapList[ns.name];
-                                const cmQuery = (resourceSearch[`config_maps:${ns.name}`] || "").trim().toLowerCase();
-                                const visibleConfigMaps = cmQuery
-                                  ? configmaps?.filter((cm) => configMapMatchesSearch(cm, cmQuery))
-                                  : configmaps;
-                                const displayCount = cmQuery && configmaps ? visibleConfigMaps?.length || 0 : count;
-                                return (
-                                  <div key={rt.key}>
-                                    <div
-                                      className="flex items-center gap-1.5 pl-8 pr-2 py-1 rounded-md text-xs cursor-pointer hover:bg-muted/50"
-                                      onClick={() => toggleConfigMaps(ns.name)}
-                                    >
-                                      {configMapsExpanded ? (
-                                        <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
-                                      ) : (
-                                        <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
                                       )}
-                                      <rt.icon className="h-3 w-3 shrink-0 text-muted-foreground" style={{}} />
-                                      <span className="truncate">{t(rt.labelKey)}</span>
-                                      <span className="ml-auto text-[11px] text-muted-foreground">{displayCount}</span>
                                     </div>
-                                    {configMapsExpanded && (
-                                      <div className="ml-3">
-                                        <ResourceSearchInput
-                                          value={resourceSearch[`config_maps:${ns.name}`] || ""}
-                                          onChange={(v) =>
-                                            setResourceSearch((prev) => ({
-                                              ...prev,
-                                              [`config_maps:${ns.name}`]: v,
-                                            }))
-                                          }
-                                          placeholder={t("asset.search")}
-                                        />
-                                        {loadingConfigMaps.has(ns.name) && (
-                                          <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
-                                            <Loader2 className="h-3 w-3 animate-spin" />
-                                            {t("asset.k8sLoadingConfigMaps")}
-                                          </div>
-                                        )}
-                                        {configMapErrors[ns.name] && (
-                                          <div
-                                            className="flex items-start gap-1 pl-12 pr-2 py-1 text-xs text-destructive cursor-pointer"
-                                            title={configMapErrors[ns.name]}
-                                            onClick={() => {
-                                              const next = { ...configMapErrors };
-                                              delete next[ns.name];
-                                              setConfigMapErrors(next);
-                                              loadConfigMaps(ns.name);
-                                            }}
-                                          >
-                                            <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
-                                            <span>{t("asset.k8sNamespaceResourceError")}</span>
-                                          </div>
-                                        )}
-                                        {visibleConfigMaps?.length === 0 && (
-                                          <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
-                                            {t("asset.k8sNoConfigMaps")}
-                                          </div>
-                                        )}
-                                        {visibleConfigMaps?.map((cm) => (
-                                          <div
-                                            key={cm.name}
-                                            className={`flex items-center gap-1.5 pl-12 pr-2 py-1 rounded-md text-xs cursor-pointer ml-1 ${
-                                              activeTabId === `cm:${ns.name}:${cm.name}`
-                                                ? "bg-muted font-medium"
-                                                : "hover:bg-muted/50"
-                                            }`}
-                                            onClick={() => openTab(`cm:${ns.name}:${cm.name}`, cm.name)}
-                                          >
-                                            <FileText className="h-3 w-3 shrink-0 text-muted-foreground" />
-                                            <span className="truncate">{cm.name}</span>
-                                            <button
-                                              className="ml-auto inline-flex items-center gap-1 rounded-sm hover:bg-muted-foreground/20 px-1 py-0.5 text-muted-foreground"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                toggleAutoRefresh(`cm:${ns.name}/${cm.name}`, ns.name, cm.name);
-                                              }}
-                                              title={t("action.refresh")}
-                                            >
-                                              <RefreshCw
-                                                className={`h-3 w-3 ${refreshingItems.has(`cm:${ns.name}/${cm.name}`) || autoRefreshingItems.has(`cm:${ns.name}/${cm.name}`) ? "animate-spin" : ""}`}
-                                              />
-                                            </button>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              }
-                              if (isSecrets) {
-                                const secrets = namespaceSecretList[ns.name];
-                                const secretQuery = (resourceSearch[`secrets:${ns.name}`] || "").trim().toLowerCase();
-                                const visibleSecrets = secretQuery
-                                  ? secrets?.filter((s) => secretMatchesSearch(s, secretQuery))
-                                  : secrets;
-                                const displayCount = secretQuery && secrets ? visibleSecrets?.length || 0 : count;
+                                  );
+                                }
                                 return (
-                                  <div key={rt.key}>
-                                    <div
-                                      className="flex items-center gap-1.5 pl-8 pr-2 py-1 rounded-md text-xs cursor-pointer hover:bg-muted/50"
-                                      onClick={() => toggleSecrets(ns.name)}
-                                    >
-                                      {secretsExpanded ? (
-                                        <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
-                                      ) : (
-                                        <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-                                      )}
-                                      <rt.icon className="h-3 w-3 shrink-0 text-muted-foreground" style={{}} />
-                                      <span className="truncate">{t(rt.labelKey)}</span>
-                                      <span className="ml-auto text-[11px] text-muted-foreground">{displayCount}</span>
-                                    </div>
-                                    {secretsExpanded && (
-                                      <div className="ml-3">
-                                        <ResourceSearchInput
-                                          value={resourceSearch[`secrets:${ns.name}`] || ""}
-                                          onChange={(v) =>
-                                            setResourceSearch((prev) => ({
-                                              ...prev,
-                                              [`secrets:${ns.name}`]: v,
-                                            }))
-                                          }
-                                          placeholder={t("asset.search")}
-                                        />
-                                        {loadingSecrets.has(ns.name) && (
-                                          <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
-                                            <Loader2 className="h-3 w-3 animate-spin" />
-                                            {t("asset.k8sLoadingSecrets")}
-                                          </div>
-                                        )}
-                                        {secretErrors[ns.name] && (
-                                          <div
-                                            className="flex items-start gap-1 pl-12 pr-2 py-1 text-xs text-destructive cursor-pointer"
-                                            title={secretErrors[ns.name]}
-                                            onClick={() => {
-                                              const next = { ...secretErrors };
-                                              delete next[ns.name];
-                                              setSecretErrors(next);
-                                              loadSecrets(ns.name);
-                                            }}
-                                          >
-                                            <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
-                                            <span>{t("asset.k8sNamespaceResourceError")}</span>
-                                          </div>
-                                        )}
-                                        {visibleSecrets?.length === 0 && (
-                                          <div className="flex items-center gap-1.5 pl-12 pr-2 py-1 text-xs text-muted-foreground">
-                                            {t("asset.k8sNoSecrets")}
-                                          </div>
-                                        )}
-                                        {visibleSecrets?.map((s) => (
-                                          <div
-                                            key={s.name}
-                                            className={`flex items-center gap-1.5 pl-12 pr-2 py-1 rounded-md text-xs cursor-pointer ml-1 ${
-                                              activeTabId === `secret:${ns.name}:${s.name}`
-                                                ? "bg-muted font-medium"
-                                                : "hover:bg-muted/50"
-                                            }`}
-                                            onClick={() => openTab(`secret:${ns.name}:${s.name}`, s.name)}
-                                          >
-                                            <Key className="h-3 w-3 shrink-0 text-muted-foreground" />
-                                            <span className="truncate">{s.name}</span>
-                                            <span className="ml-auto text-[11px] text-muted-foreground">{s.type}</span>
-                                            <button
-                                              className="ml-0.5 inline-flex items-center gap-1 rounded-sm hover:bg-muted-foreground/20 px-1 py-0.5 text-muted-foreground"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                toggleAutoRefresh(`secret:${ns.name}/${s.name}`, ns.name, s.name);
-                                              }}
-                                              title={t("action.refresh")}
-                                            >
-                                              <RefreshCw
-                                                className={`h-3 w-3 ${refreshingItems.has(`secret:${ns.name}/${s.name}`) || autoRefreshingItems.has(`secret:${ns.name}/${s.name}`) ? "animate-spin" : ""}`}
-                                              />
-                                            </button>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    )}
+                                  <div
+                                    key={rt.key}
+                                    className="flex items-center gap-1.5 pl-8 pr-2 py-1 rounded-md text-xs cursor-pointer hover:bg-muted/50"
+                                    onClick={() => openTab(`ns-res:${ns.name}:${rt.key}`, `${rt.key} (${ns.name})`)}
+                                  >
+                                    <rt.icon className="h-3 w-3 shrink-0 text-muted-foreground" style={{}} />
+                                    <span className="truncate">{t(rt.labelKey)}</span>
+                                    <span className="ml-auto text-[11px] text-muted-foreground">{count}</span>
                                   </div>
                                 );
                               }
-                              if (WORKLOAD_KINDS.includes(rt.key as WorkloadKind)) {
-                                const wKind = rt.key as WorkloadKind;
-                                const wExpanded = expandedWorkloads.has(`${wKind}:${ns.name}`);
-                                return (
-                                  <div key={rt.key}>
-                                    <div
-                                      className="flex items-center gap-1.5 pl-8 pr-2 py-1 rounded-md text-xs cursor-pointer hover:bg-muted/50"
-                                      onClick={() =>
-                                        setExpandedWorkloads((prev) => {
-                                          const next = new Set(prev);
-                                          const key = `${wKind}:${ns.name}`;
-                                          if (next.has(key)) next.delete(key);
-                                          else next.add(key);
-                                          return next;
-                                        })
-                                      }
-                                    >
-                                      {wExpanded ? (
-                                        <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
-                                      ) : (
-                                        <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-                                      )}
-                                      <rt.icon className="h-3 w-3 shrink-0 text-muted-foreground" style={{}} />
-                                      <span className="truncate">{t(rt.labelKey)}</span>
-                                      <span className="ml-auto text-[11px] text-muted-foreground">{count}</span>
-                                    </div>
-                                    {wExpanded && (
-                                      <K8sWorkloadsSection
-                                        assetId={asset.ID}
-                                        namespace={ns.name}
-                                        kind={wKind}
-                                        onOpenPod={(podNs, podName) => openTab(`pod:${podNs}:${podName}`, podName)}
-                                        onOpenLogs={(podNs, podName) => {
-                                          openLogTab(podNs, podName, "");
-                                          loadPodDetail(podNs, podName);
-                                        }}
-                                      />
-                                    )}
-                                  </div>
-                                );
-                              }
-                              return (
-                                <div
-                                  key={rt.key}
-                                  className="flex items-center gap-1.5 pl-8 pr-2 py-1 rounded-md text-xs cursor-pointer hover:bg-muted/50"
-                                  onClick={() => openTab(`ns-res:${ns.name}:${rt.key}`, `${rt.key} (${ns.name})`)}
-                                >
-                                  <rt.icon className="h-3 w-3 shrink-0 text-muted-foreground" style={{}} />
-                                  <span className="truncate">{t(rt.labelKey)}</span>
-                                  <span className="ml-auto text-[11px] text-muted-foreground">{count}</span>
-                                </div>
-                              );
-                            }
-                          )}
-                        </>
-                      );
-                    })()}
-                </div>
-              )}
-            </div>
-          ))}
+                            )}
+                          </>
+                        );
+                      })()}
+                  </div>
+                )}
+              </div>
+            ))}
         </div>
       </PanelSidebar>
 
