@@ -43,7 +43,8 @@ export function K8sPodFilesPanel({ assetId, namespace, podName, containers }: K8
   const [collapsed, setCollapsed] = useState(true);
   const [container, setContainer] = useState(containers[0]?.name || "");
   const [remotePath, setRemotePath] = useState("");
-  const [remoteDir, setRemoteDir] = useState("/");
+  // 默认 /tmp：容器根目录普遍不可写，直接给 / 首传就是 Permission denied。
+  const [remoteDir, setRemoteDir] = useState("/tmp");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [transfers, setTransfers] = useState<TransferView[]>([]);
@@ -192,31 +193,42 @@ export function K8sPodFilesPanel({ assetId, namespace, podName, containers }: K8
           {transfers.length > 0 && (
             <div className="mt-1 space-y-1.5">
               {transfers.map((tr) => (
-                <div key={tr.id} className="flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs">
-                  <span className="min-w-0 flex-1 truncate font-mono">{tr.subject}</span>
-                  <span className="w-28 shrink-0 text-right tabular-nums text-muted-foreground">
-                    {tr.status === "progress" && tr.bytesTotal > 0
-                      ? `${Math.round((tr.bytesDone / tr.bytesTotal) * 100)}%`
-                      : t(`asset.k8sTransferStatus.${tr.status}`)}
-                  </span>
-                  {tr.status === "progress" ? (
-                    <button
-                      className="rounded p-0.5 hover:bg-muted"
-                      title={t("action.cancel")}
-                      onClick={() => {
-                        void K8sCancelTransfer(tr.id);
-                        setTransfers((prev) => prev.filter((x) => x.id !== tr.id));
-                      }}
+                <div key={tr.id}>
+                  <div className="flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs">
+                    <span className="min-w-0 flex-1 truncate font-mono">{tr.subject}</span>
+                    <span
+                      className={`w-28 shrink-0 text-right tabular-nums ${
+                        tr.status === "error" ? "text-destructive" : "text-muted-foreground"
+                      }`}
                     >
-                      <X className="h-3 w-3" />
-                    </button>
-                  ) : (
-                    <button
-                      className="rounded p-0.5 hover:bg-muted"
-                      onClick={() => setTransfers((prev) => prev.filter((x) => x.id !== tr.id))}
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
+                      {tr.status === "progress" && tr.bytesTotal > 0
+                        ? `${Math.round((tr.bytesDone / tr.bytesTotal) * 100)}%`
+                        : t(`asset.k8sTransferStatus.${tr.status}`)}
+                    </span>
+                    {tr.status === "progress" ? (
+                      <button
+                        className="rounded p-0.5 hover:bg-muted"
+                        title={t("action.cancel")}
+                        onClick={() => {
+                          void K8sCancelTransfer(tr.id);
+                          setTransfers((prev) => prev.filter((x) => x.id !== tr.id));
+                        }}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    ) : (
+                      <button
+                        className="rounded p-0.5 hover:bg-muted"
+                        onClick={() => setTransfers((prev) => prev.filter((x) => x.id !== tr.id))}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                  {tr.status === "error" && tr.error && (
+                    <p className="mt-1 break-all rounded-md border border-destructive/40 bg-destructive/5 px-2.5 py-1.5 text-[11px] leading-relaxed text-destructive">
+                      {tr.error}
+                    </p>
                   )}
                 </div>
               ))}
