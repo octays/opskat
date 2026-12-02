@@ -30,6 +30,25 @@ import (
 // githubRepo 是发布 release 的仓库（更新检查与资产下载都指向它）。
 const githubRepo = "octays/opskat"
 
+// githubTokenProvider 由 system 在启动时注入：返回加密存储的 GitHub Token
+// （可为空）。共享出口（公司 NAT/公共代理）上匿名 API 配额（60 次/小时，按 IP）
+// 常被邻居耗尽导致检查更新 403；带 Token 的请求配额升到按用户 5000 次/小时。
+// 仅用于 api.github.com 的查询；资产下载走发布直链，无需认证。
+var githubTokenProvider func() string
+
+// SetGitHubTokenProvider 注入 Token 提供器（system.Startup：GitHub 备份用的
+// 同一枚 Token，公开仓库的读请求对 scope 无要求）。
+func SetGitHubTokenProvider(p func() string) { githubTokenProvider = p }
+
+func withGitHubAuth(req *http.Request) {
+	if githubTokenProvider == nil {
+		return
+	}
+	if token := githubTokenProvider(); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+}
+
 // apiBaseURL 是 GitHub release API 的地址；测试中可覆盖。
 var apiBaseURL = "https://api.github.com/repos/" + githubRepo
 
@@ -111,6 +130,7 @@ func fetchReleaseFromURL(url string) (*ReleaseInfo, error) {
 		return nil, fmt.Errorf("create request failed: %w", err)
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
+	withGitHubAuth(req)
 	etagMu.Lock()
 	cached, hasCache := etagSeen[url]
 	etagMu.Unlock()
@@ -183,6 +203,7 @@ func fetchLatestBetaRelease() (*ReleaseInfo, error) {
 		return nil, fmt.Errorf("create request failed: %w", err)
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
+	withGitHubAuth(req)
 
 	resp, err := client.Do(req)
 	if err != nil {

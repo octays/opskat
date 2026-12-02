@@ -12,6 +12,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/octays/opskat/internal/pkg/macbtn"
+	"github.com/octays/opskat/internal/service/update_svc"
 	"github.com/octays/opskat/internal/sshpool"
 )
 
@@ -122,6 +123,15 @@ func New(appCtx context.Context, skill SkillContent) *System {
 // Startup Wails 启动回调：保存 Wails ctx 后续 EventsEmit 用，并触发自动更新检查、emit 系统状态。
 func (s *System) Startup(ctx context.Context) {
 	s.ctx = ctx
+	// 更新检查带上 GitHub Token（配置了备份 Token 就有）：共享出口上匿名 API
+	// 配额常被邻居耗尽（403 rate limit），带 Token 升到按用户 5000 次/小时。
+	update_svc.SetGitHubTokenProvider(func() string {
+		token, err := s.GetGitHubToken()
+		if err != nil {
+			return ""
+		}
+		return token
+	})
 	s.subscribeQuitConfirmShown(ctx)
 	s.startAutoUpdateCheck()
 	s.emitSystemStatusImpl()
