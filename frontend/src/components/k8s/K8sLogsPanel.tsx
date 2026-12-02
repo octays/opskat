@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { ScrollText, Square, Play } from "lucide-react";
+import { ScrollText, Square, Play, Download, Search } from "lucide-react";
+import { toast } from "sonner";
 import { StartK8sPodLogs } from "@clients/k8s";
 import { StopK8sPodLogs } from "@clients/k8s";
+import { SelectTableExportFile, WriteTableExportFile } from "@clients/query";
 import { EventsOn, EventsOff } from "@/lib/desktop";
 import { K8sSectionCard } from "./K8sSectionCard";
 import { K8sLogTerminal, type K8sLogTerminalHandle } from "./K8sLogTerminal";
 import { buildLogBufferKey, MAX_LOG_CHUNKS, type LogTabState, type LogTabStateUpdate } from "./k8sLogState";
 import { errorMessage } from "@/lib/errorMessage";
+import { notifySuccess } from "@/lib/notify";
 
 function base64ToBytes(base64: string): Uint8Array {
   const binary = atob(base64);
@@ -50,10 +53,74 @@ export function K8sLogsPanel({
   const frameRef = useRef<number | null>(null);
   const logBuffersRef = useRef(state.logBuffers);
   const activeContainer = state.logContainer || containers[0]?.name || "";
+  const logFilter = state.logFilter || "";
+  // 事件回调在流开始时注册、闭包捕获不到最新筛选——经 ref 读当前值。
+  const logFilterRef = useRef(logFilter);
   // eslint-disable-next-line react-hooks/refs
   onStateChangeRef.current = onStateChange;
   // eslint-disable-next-line react-hooks/refs
   logBuffersRef.current = state.logBuffers;
+  // eslint-disable-next-line react-hooks/refs
+  logFilterRef.current = logFilter;
+
+  // 筛选态的行缓冲：跨 chunk 的行/多字节字符在流式解码下拼完整再按行过滤。
+  const pendingLineRef = useRef("");
+  const streamDecoderRef = useRef(new TextDecoder());
+
+  const filterMatches = useCallback((line: string) => {
+    const f = logFilterRef.current;
+    return !f || line.toLowerCase().includes(f);
+  }, []);
+
+  // displayWrite 是写终端的唯一入口：无筛选时原样透传字节；有筛选时按行
+  // 过滤后只写匹配行（\r 保留在行尾）。
+  const displayWrite = useCallback(
+    (bytes: Uint8Array) => {
+      if (bytes.length === 0) return;
+      if (!logFilterRef.current) {
+        terminalRef.current?.write(bytes);
+        return;
+      }
+      pendingLineRef.current += streamDecoderRef.current.decode(bytes, { stream: true });
+      const lines = pendingLineRef.current.split("\n");
+      pendingLineRef.current = lines.pop() ?? "";
+      for (const line of lines) {
+        if (filterMatches(line)) terminalRef.current?.write(new TextEncoder().encode(line + "\n"));
+      }
+    },
+    [filterMatches]
+  );
+
+  // collectText 取当前缓冲的完整文本（live 优先于 state 镜像），一次性解码，
+  // 跨 chunk 的多字节字符不丢。
+  const collectText = useCallback(() => {
+    const bufferKey = buildLogBufferKey(podName, activeContainer, state.logTailLines);
+    const chunks =
+      liveRef.current?.key === bufferKey ? liveRef.current.chunks : logBuffersRef.current?.[bufferKey]?.chunks || [];
+    const parts = chunks.map(base64ToBytes);
+    let total = 0;
+    for (const p of parts) total += p.length;
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const p of parts) {
+      bytes.set(p, offset);
+      offset += p.length;
+    }
+    return new TextDecoder().decode(bytes);
+  }, [podName, activeContainer, state.logTailLines]);
+
+  // filteredText 是筛选后的完整文本（下载用）：完整行过滤（保留行尾换行）+
+  // 尾部未结行单独判定。
+  const filteredText = useCallback(() => {
+    const text = collectText();
+    if (!logFilterRef.current) return text;
+    const endsWithNewline = text.endsWith("\n");
+    const lines = text.split("\n");
+    const pending = lines.pop() ?? "";
+    const matched = lines.filter(filterMatches).map((l) => l + "\n");
+    if (!endsWithNewline && filterMatches(pending)) matched.push(pending);
+    return matched.join("");
+  }, [collectText, filterMatches]);
 
   const offEvents = useCallback(() => {
     const names = eventNamesRef.current;
@@ -95,6 +162,8 @@ export function K8sLogsPanel({
   const start = useCallback(() => {
     stop();
     terminalRef.current?.clear();
+    pendingLineRef.current = "";
+    streamDecoderRef.current = new TextDecoder();
     const bufferKey = buildLogBufferKey(podName, activeContainer, state.logTailLines);
     liveRef.current = { key: bufferKey, container: activeContainer, tailLines: state.logTailLines, chunks: [] };
     onStateChangeRef.current((prev) => ({
@@ -122,7 +191,7 @@ export function K8sLogsPanel({
 
         EventsOn(dataEvent, (data: string) => {
           if (myStreamIDRef.current !== streamID) return;
-          terminalRef.current?.write(base64ToBytes(data));
+          displayWrite(base64ToBytes(data));
           const live = liveRef.current;
           if (!live || live.key !== bufferKey) return;
           live.chunks.push(data);
@@ -152,7 +221,7 @@ export function K8sLogsPanel({
       .catch((e: unknown) => {
         onStateChangeRef.current({ logError: errorMessage(e) });
       });
-  }, [activeContainer, assetId, namespace, podName, state.logTailLines, stop, offEvents, flushLive]);
+  }, [activeContainer, assetId, namespace, podName, state.logTailLines, stop, offEvents, flushLive, displayWrite]);
 
   useEffect(() => {
     return () => {
@@ -165,6 +234,7 @@ export function K8sLogsPanel({
     };
   }, [offEvents, flushLive]);
 
+  // 容器/Pod/尾部行数变化：换缓冲源，停掉进行中的流，重放新缓冲（按当前筛选）。
   useEffect(() => {
     flushLive(true);
     if (myStreamIDRef.current) {
@@ -173,12 +243,32 @@ export function K8sLogsPanel({
       onStateChangeRef.current({ logStreamID: null });
     }
     terminalRef.current?.clear();
-    const bufferKey = buildLogBufferKey(podName, activeContainer, state.logTailLines);
-    const chunks = logBuffersRef.current?.[bufferKey]?.chunks || [];
-    for (const chunk of chunks) {
-      terminalRef.current?.write(base64ToBytes(chunk));
-    }
+    pendingLineRef.current = "";
+    streamDecoderRef.current = new TextDecoder();
+    displayWrite(new TextEncoder().encode(collectText()));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- displayWrite/collectText 依赖的筛选值经 ref 读取
   }, [activeContainer, podName, state.logTailLines, flushLive]);
+
+  // 筛选变化：不打断进行中的流，只重放当前缓冲；流式新数据经 displayWrite 增量过滤。
+  useEffect(() => {
+    terminalRef.current?.clear();
+    pendingLineRef.current = "";
+    streamDecoderRef.current = new TextDecoder();
+    displayWrite(new TextEncoder().encode(collectText()));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅随筛选重放；缓冲源变化由上面的 effect 负责
+  }, [logFilter]);
+
+  // 下载当前筛选视图：保存对话框 + 写文件复用查询导出的通用保存对。
+  const download = useCallback(async () => {
+    try {
+      const path = await SelectTableExportFile(`${podName}-${activeContainer || "pod"}.log`, "Log Files", "*.log");
+      if (!path) return;
+      await WriteTableExportFile(path, filteredText(), { encoding: "utf-8", append: false });
+      notifySuccess(t("asset.k8sLogsDownloaded"));
+    } catch (e: unknown) {
+      toast.error(errorMessage(e));
+    }
+  }, [podName, activeContainer, filteredText, t]);
 
   return (
     <K8sSectionCard className="flex flex-col h-full">
@@ -219,6 +309,23 @@ export function K8sLogsPanel({
             max={10000}
             title={t("asset.k8sPodLogsTailLines")}
           />
+          <div className="relative">
+            <Search className="absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
+            <input
+              className="h-7 w-40 rounded-md border bg-background pl-7 pr-2 text-xs"
+              placeholder={t("asset.k8sLogsFilter")}
+              title={t("asset.k8sLogsFilter")}
+              value={logFilter}
+              onChange={(e) => onStateChange({ logFilter: e.target.value })}
+            />
+          </div>
+          <button
+            onClick={() => void download()}
+            className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs hover:bg-muted"
+            title={t("asset.k8sLogsDownload")}
+          >
+            <Download className="h-3 w-3" />
+          </button>
           {state.logStreamID ? (
             <button
               onClick={stop}

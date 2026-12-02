@@ -2360,16 +2360,41 @@ export function K8sClusterPage({ asset }: Props) {
                   />
 
                   <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => {
-                        const container = detail.containers[0]?.name || "";
-                        openLogTab(detail.namespace, detail.name, container);
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs hover:bg-muted"
-                    >
-                      <ScrollText className="h-3 w-3" />
-                      {t("asset.k8sPodLogs")}
-                    </button>
+                    {detail.containers.length > 1 ? (
+                      // 多容器：先选容器再开日志 tab（选中的容器成为初始日志容器）
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs hover:bg-muted">
+                            <ScrollText className="h-3 w-3" />
+                            {t("asset.k8sPodLogs")}
+                            <ChevronDown className="h-3 w-3" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start">
+                          <DropdownMenuLabel className="text-xs">{t("asset.k8sContainer")}</DropdownMenuLabel>
+                          {detail.containers.map((c) => (
+                            <DropdownMenuItem
+                              key={c.name}
+                              className="font-mono text-xs"
+                              onClick={() => openLogTab(detail.namespace, detail.name, c.name)}
+                            >
+                              {c.name}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : (
+                      <button
+                        onClick={() => {
+                          const container = detail.containers[0]?.name || "";
+                          openLogTab(detail.namespace, detail.name, container);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs hover:bg-muted"
+                      >
+                        <ScrollText className="h-3 w-3" />
+                        {t("asset.k8sPodLogs")}
+                      </button>
+                    )}
                     {detail.containers.length > 1 ? (
                       // 多容器：先选容器再开终端 tab（选中的容器成为终端初始容器）
                       <DropdownMenu>
@@ -2488,15 +2513,25 @@ export function K8sClusterPage({ asset }: Props) {
               if (!detail) return null;
               const active = activeTabId === tb.id;
               return (
-                <div key={tb.id} className={active ? "h-full flex flex-col p-4" : "hidden"}>
-                  <K8sPodTerminal
+                <div key={tb.id} className={active ? "h-full flex flex-col p-4 gap-2" : "hidden"}>
+                  <div className="min-h-0 flex-1 flex flex-col">
+                    <K8sPodTerminal
+                      assetId={asset.ID}
+                      namespace={ns}
+                      podName={podName}
+                      containers={detail.containers}
+                      container={termContainers[tb.id] || detail.containers[0]?.name || ""}
+                      onContainerChange={(c) => setTermContainers((prev) => ({ ...prev, [tb.id]: c }))}
+                      active={active}
+                    />
+                  </div>
+                  {/* 终端页同屏集成容器文件上传/下载（默认折叠，只占一行标题），
+                      不用离开终端去详情页拉文件。 */}
+                  <K8sPodFilesPanel
                     assetId={asset.ID}
                     namespace={ns}
                     podName={podName}
                     containers={detail.containers}
-                    container={termContainers[tb.id] || detail.containers[0]?.name || ""}
-                    onContainerChange={(c) => setTermContainers((prev) => ({ ...prev, [tb.id]: c }))}
-                    active={active}
                   />
                 </div>
               );

@@ -11,6 +11,9 @@ export interface LogTabState {
   logContainer: string;
   logTailLines: number;
   logError: string | null;
+  // 日志行筛选（不区分大小写的子串，空串不过滤）。只影响展示/下载，原始
+  // chunk 始终全量进 logBuffers。
+  logFilter?: string;
   currentPod?: string;
   logBuffers?: Record<string, LogBufferState>;
 }
