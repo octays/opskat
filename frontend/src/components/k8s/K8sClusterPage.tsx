@@ -13,7 +13,6 @@ import {
   AlertCircle,
   ChevronRight,
   ChevronDown,
-  FolderOpen,
   RotateCw,
   ScrollText,
   Terminal as TerminalIcon,
@@ -29,7 +28,18 @@ import {
   GetK8sNamespaceSecrets,
   GetK8sPodDetail,
 } from "@clients/k8s";
-import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from "@opskat/ui";
+import {
+  ContextMenu,
+  ContextMenuTrigger,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+} from "@opskat/ui";
 import { InfoItem } from "@/components/asset/detail/InfoItem";
 import { K8sSectionCard } from "./K8sSectionCard";
 import { K8sResourceHeader } from "./K8sResourceHeader";
@@ -170,6 +180,9 @@ export function K8sClusterPage({ asset }: Props) {
   const [loadingPodDetails, setLoadingPodDetails] = useState<Set<string>>(new Set());
   const [podDetailErrors, setPodDetailErrors] = useState<Record<string, string>>({});
   const [logTabStates, setLogTabStates] = useState<Record<string, LogTabState>>(initialSnapshot?.logTabStates || {});
+  // podterm:<id> → 终端容器（入口下拉与面板内 Select 共用的受控值）。不进快照：
+  // 页面卸载即停会话，恢复后总是重开。
+  const [termContainers, setTermContainers] = useState<Record<string, string>>({});
   const [refreshingItems, setRefreshingItems] = useState<Set<string>>(new Set());
   const [autoRefreshingItems, setAutoRefreshingItems] = useState<Set<string>>(
     new Set(initialSnapshot?.autoRefreshingItems || [])
@@ -295,7 +308,7 @@ export function K8sClusterPage({ asset }: Props) {
       if (tab.id.startsWith("pod:")) {
         const parts = tab.id.split(":");
         openPodDetailKeys.add(`${parts[1]}/${parts.slice(2).join(":")}`);
-      } else if (tab.id.startsWith("log:") || tab.id.startsWith("podterm:") || tab.id.startsWith("podfile:")) {
+      } else if (tab.id.startsWith("log:") || tab.id.startsWith("podterm:")) {
         const parts = tab.id.split(":");
         openPodDetailKeys.add(`${parts[1]}/${parts.slice(2).join(":")}`);
       } else if (tab.id.startsWith("log-deploy:")) {
@@ -1121,17 +1134,17 @@ export function K8sClusterPage({ asset }: Props) {
     }
   };
 
-  const openPodTab = (kind: "podterm" | "podfile", ns: string, podName: string) => {
-    const id = `${kind}:${ns}:${podName}` as InnerTabId;
-    const label = `${t(`asset.${kind === "podterm" ? "k8sPodTerminal" : "k8sPodFiles"}`)}: ${podName}`;
+  // 打开 Pod 终端 tab。container 是入口下拉选定的容器（单容器 pod 不传，面板
+  // 默认第一个）；tab 已存在时切换容器即重开会话。
+  const openPodTerminalTab = (ns: string, podName: string, container?: string) => {
+    const id = `podterm:${ns}:${podName}` as InnerTabId;
     if (!innerTabs.some((tb) => tb.id === id)) {
-      setInnerTabs((prev) => [...prev, { id, label }]);
+      setInnerTabs((prev) => [...prev, { id, label: `${t("asset.k8sPodTerminal")}: ${podName}` }]);
+    }
+    if (container) {
+      setTermContainers((prev) => ({ ...prev, [id]: container }));
     }
     setActiveTabId(id);
-    if (id.startsWith("pod:")) {
-      const parts = id.split(":");
-      loadPodDetail(parts[1], parts.slice(2).join(":"), true);
-    }
   };
 
   const openLogTab = (ns: string, podName: string, container: string) => {
@@ -2007,8 +2020,6 @@ export function K8sClusterPage({ asset }: Props) {
                         <ScrollText className="h-3 w-3" />
                       ) : tab.id.startsWith("podterm:") ? (
                         <TerminalIcon className="h-3 w-3" />
-                      ) : tab.id.startsWith("podfile:") ? (
-                        <FolderOpen className="h-3 w-3" />
                       ) : tab.id.startsWith("svc:") ? (
                         <Container className="h-3 w-3" />
                       ) : tab.id.startsWith("cm:") ? (
@@ -2243,26 +2254,33 @@ export function K8sClusterPage({ asset }: Props) {
               );
             })()}
 
-          {activeTabId.startsWith("pod:") &&
-            (() => {
-              const parts = activeTabId.split(":");
+          {/* Pod 详情与终端 tab 一样常挂隐藏：切内 tab 不卸载，容器文件传输、
+              区块展开态才不丢；关闭 tab 才真正卸载（传输随之取消）。 */}
+          {innerTabs
+            .filter((tb) => tb.id.startsWith("pod:"))
+            .map((tb) => {
+              const parts = tb.id.split(":");
               const ns = parts[1];
               const podName = parts.slice(2).join(":");
               const key = `${ns}/${podName}`;
               const detail = podDetails[key];
               const loading = loadingPodDetails.has(key);
               const err = podDetailErrors[key];
+              const active = activeTabId === tb.id;
 
               if (loading) {
                 return (
-                  <div className="flex items-center justify-center h-full">
+                  <div key={tb.id} className={active ? "flex items-center justify-center h-full" : "hidden"}>
                     <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                   </div>
                 );
               }
               if (err) {
                 return (
-                  <div className="flex flex-col items-center justify-center h-full gap-4 p-8">
+                  <div
+                    key={tb.id}
+                    className={active ? "flex flex-col items-center justify-center h-full gap-4 p-8" : "hidden"}
+                  >
                     <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive max-w-md text-center">
                       {err}
                     </div>
@@ -2284,7 +2302,7 @@ export function K8sClusterPage({ asset }: Props) {
               if (!detail) return null;
 
               return (
-                <div className="max-w-5xl mx-auto p-4 space-y-4">
+                <div key={tb.id} className={active ? "max-w-5xl mx-auto p-4 space-y-4" : "hidden"}>
                   <K8sSectionCard>
                     <K8sResourceHeader
                       name={detail.name}
@@ -2345,21 +2363,46 @@ export function K8sClusterPage({ asset }: Props) {
                       <ScrollText className="h-3 w-3" />
                       {t("asset.k8sPodLogs")}
                     </button>
-                    <button
-                      onClick={() => openPodTab("podterm", detail.namespace, detail.name)}
-                      className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs hover:bg-muted"
-                    >
-                      <TerminalIcon className="h-3 w-3" />
-                      {t("asset.k8sPodTerminal")}
-                    </button>
-                    <button
-                      onClick={() => openPodTab("podfile", detail.namespace, detail.name)}
-                      className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs hover:bg-muted"
-                    >
-                      <FolderOpen className="h-3 w-3" />
-                      {t("asset.k8sPodFiles")}
-                    </button>
+                    {detail.containers.length > 1 ? (
+                      // 多容器：先选容器再开终端 tab（选中的容器成为终端初始容器）
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs hover:bg-muted">
+                            <TerminalIcon className="h-3 w-3" />
+                            {t("asset.k8sPodTerminal")}
+                            <ChevronDown className="h-3 w-3" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start">
+                          <DropdownMenuLabel className="text-xs">{t("asset.k8sContainer")}</DropdownMenuLabel>
+                          {detail.containers.map((c) => (
+                            <DropdownMenuItem
+                              key={c.name}
+                              className="font-mono text-xs"
+                              onClick={() => openPodTerminalTab(detail.namespace, detail.name, c.name)}
+                            >
+                              {c.name}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : (
+                      <button
+                        onClick={() => openPodTerminalTab(detail.namespace, detail.name)}
+                        className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs hover:bg-muted"
+                      >
+                        <TerminalIcon className="h-3 w-3" />
+                        {t("asset.k8sPodTerminal")}
+                      </button>
+                    )}
                   </div>
+
+                  <K8sPodFilesPanel
+                    assetId={asset.ID}
+                    namespace={detail.namespace}
+                    podName={detail.name}
+                    containers={detail.containers}
+                  />
 
                   <K8sTableSection
                     title={t("asset.k8sPodEvents")}
@@ -2400,7 +2443,7 @@ export function K8sClusterPage({ asset }: Props) {
                   <K8sCodeBlock code={detail.yaml} title={t("asset.k8sPodYAML")} defaultCollapsed />
                 </div>
               );
-            })()}
+            })}
 
           {activeTabId.startsWith("log:") &&
             (() => {
@@ -2424,15 +2467,14 @@ export function K8sClusterPage({ asset }: Props) {
               );
             })()}
 
-          {/* 终端/文件面板常挂隐藏：内 tab 是条件挂载，切走即卸载会把终端会话停掉、
-              传输取消，切回再重建（会话丢失）。这里对每个打开的 podterm:/podfile:
-              tab 都保持挂载，仅用 hidden 隐藏非激活项——会话、xterm 回滚缓冲、
-              传输进度全部原样保留；关闭 tab 才真正卸载（后端会话随之停止）。 */}
+          {/* 终端面板常挂隐藏：内 tab 是条件挂载，切走即卸载会把终端会话停掉，
+              切回再重建（会话丢失）。这里对每个打开的 podterm: tab 保持挂载，
+              仅用 hidden 隐藏非激活项——会话、xterm 回滚缓冲原样保留；关闭 tab
+              才真正卸载（后端会话随之停止）。 */}
           {innerTabs
-            .filter((tb) => tb.id.startsWith("podterm:") || tb.id.startsWith("podfile:"))
+            .filter((tb) => tb.id.startsWith("podterm:"))
             .map((tb) => {
               const parts = tb.id.split(":");
-              const kind = parts[0];
               const ns = parts[1];
               const podName = parts.slice(2).join(":");
               const detail = podDetails[`${ns}/${podName}`];
@@ -2440,22 +2482,15 @@ export function K8sClusterPage({ asset }: Props) {
               const active = activeTabId === tb.id;
               return (
                 <div key={tb.id} className={active ? "h-full flex flex-col p-4" : "hidden"}>
-                  {kind === "podterm" ? (
-                    <K8sPodTerminal
-                      assetId={asset.ID}
-                      namespace={ns}
-                      podName={podName}
-                      containers={detail.containers}
-                      active={active}
-                    />
-                  ) : (
-                    <K8sPodFilesPanel
-                      assetId={asset.ID}
-                      namespace={ns}
-                      podName={podName}
-                      containers={detail.containers}
-                    />
-                  )}
+                  <K8sPodTerminal
+                    assetId={asset.ID}
+                    namespace={ns}
+                    podName={podName}
+                    containers={detail.containers}
+                    container={termContainers[tb.id] || detail.containers[0]?.name || ""}
+                    onContainerChange={(c) => setTermContainers((prev) => ({ ...prev, [tb.id]: c }))}
+                    active={active}
+                  />
                 </div>
               );
             })}

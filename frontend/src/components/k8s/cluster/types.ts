@@ -51,8 +51,7 @@ export type InnerTabId =
   | `secret:${string}:${string}`
   | `log:${string}:${string}`
   | `log-deploy:${string}:${string}`
-  | `podterm:${string}:${string}`
-  | `podfile:${string}:${string}`;
+  | `podterm:${string}:${string}`;
 
 export interface InnerTab {
   id: InnerTabId;

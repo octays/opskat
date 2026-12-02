@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { K8sClusterPage } from "@/components/k8s/K8sClusterPage";
@@ -36,7 +36,7 @@ function pod(name: string, status: string) {
   };
 }
 
-function podDetail(name: string, image: string) {
+function podDetail(name: string, image: string, extraContainers: { name: string; image: string }[] = []) {
   return {
     name,
     namespace: "default",
@@ -57,6 +57,13 @@ function podDetail(name: string, image: string) {
         ready: true,
         restart_count: 0,
       },
+      ...extraContainers.map((c) => ({
+        name: c.name,
+        image: c.image,
+        state: "Running",
+        ready: true,
+        restart_count: 0,
+      })),
     ],
     conditions: [],
     events: [],
@@ -129,5 +136,52 @@ describe("K8sClusterPage refresh", () => {
     });
     expect(await screen.findByText("example/api:new")).toBeInTheDocument();
     expect(screen.queryByText("example/api:old")).not.toBeInTheDocument();
+  });
+
+  it("shows container files as an expandable section on the pod detail page, not a separate tab", async () => {
+    const user = userEvent.setup();
+    vi.mocked(GetK8sClusterInfo).mockResolvedValue(JSON.stringify(clusterInfo) as never);
+    vi.mocked(GetK8sNamespaceResources).mockResolvedValue(JSON.stringify(namespaceResources) as never);
+    vi.mocked(GetK8sNamespacePods).mockResolvedValue(JSON.stringify([pod("api", "Running")]) as never);
+    vi.mocked(GetK8sPodDetail).mockResolvedValue(JSON.stringify(podDetail("api", "example/api:1")) as never);
+
+    render(<K8sClusterPage asset={assetWithID(99003)} />);
+
+    const podLabels = await screen.findAllByText("asset.k8sPods");
+    await user.click(podLabels[0]!);
+    await user.click(await screen.findByText("api"));
+
+    // 容器文件与事件/条件/标签同页，默认折叠
+    const section = await screen.findByText("asset.k8sPodFiles");
+    expect(screen.queryByRole("button", { name: "asset.k8sFileDownloadAction" })).not.toBeInTheDocument();
+    await user.click(section);
+    expect(await screen.findByRole("button", { name: "asset.k8sFileDownloadAction" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "asset.k8sFileUploadAction" })).toBeInTheDocument();
+    // 不再开单独的容器文件 tab
+    expect(screen.queryByText("asset.k8sPodFiles: api")).not.toBeInTheDocument();
+  });
+
+  it("offers the container choice before opening a pod terminal tab (multi-container pod)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(GetK8sClusterInfo).mockResolvedValue(JSON.stringify(clusterInfo) as never);
+    vi.mocked(GetK8sNamespaceResources).mockResolvedValue(JSON.stringify(namespaceResources) as never);
+    vi.mocked(GetK8sNamespacePods).mockResolvedValue(JSON.stringify([pod("api", "Running")]) as never);
+    vi.mocked(GetK8sPodDetail).mockResolvedValue(
+      JSON.stringify(podDetail("api", "example/api:1", [{ name: "sidecar", image: "example/sidecar:1" }])) as never
+    );
+
+    render(<K8sClusterPage asset={assetWithID(99004)} />);
+
+    const podLabels = await screen.findAllByText("asset.k8sPods");
+    await user.click(podLabels[0]!);
+    await user.click(await screen.findByText("api"));
+
+    await user.click(await screen.findByRole("button", { name: /asset\.k8sPodTerminal/ }));
+
+    // 先选容器：菜单列出全部容器，未选择前不开终端 tab
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByText("app")).toBeInTheDocument();
+    expect(within(menu).getByText("sidecar")).toBeInTheDocument();
+    expect(screen.queryByText("asset.k8sPodTerminal: api")).not.toBeInTheDocument();
   });
 });

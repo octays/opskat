@@ -17,6 +17,9 @@ export interface K8sPodTerminalProps {
   namespace: string;
   podName: string;
   containers: { name: string }[];
+  /** 受控容器：入口（详情页按钮的容器下拉）与面板内 Select 共用，切换即重开会话。 */
+  container: string;
+  onContainerChange: (container: string) => void;
   /** 面板常挂隐藏（切 tab 不卸载）；从隐藏切回激活时补一次 fit。 */
   active: boolean;
 }
@@ -32,9 +35,16 @@ function base64ToBytes(b64: string): Uint8Array {
  * Pod 容器交互式终端（kubectl exec -it /bin/sh）。容器可在面板内切换——切换即
  * 重开会话；会话结束（退出/断连）在终端里提示，面板保持可切换容器重开。
  */
-export function K8sPodTerminal({ assetId, namespace, podName, containers, active }: K8sPodTerminalProps) {
+export function K8sPodTerminal({
+  assetId,
+  namespace,
+  podName,
+  containers,
+  container,
+  onContainerChange,
+  active,
+}: K8sPodTerminalProps) {
   const { t } = useTranslation();
-  const [container, setContainer] = useState(containers[0]?.name || "");
   const [error, setError] = useState<string | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerminal | null>(null);
@@ -168,7 +178,7 @@ export function K8sPodTerminal({ assetId, namespace, podName, containers, active
   return (
     <div className="flex h-full flex-col gap-2">
       <div className="flex items-center gap-2">
-        <Select value={container} onValueChange={setContainer}>
+        <Select value={container} onValueChange={onContainerChange}>
           <SelectTrigger className="h-7 w-52 text-xs">
             <SelectValue placeholder={t("asset.k8sContainer")} />
           </SelectTrigger>
