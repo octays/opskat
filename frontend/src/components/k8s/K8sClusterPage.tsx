@@ -2007,6 +2007,10 @@ export function K8sClusterPage({ asset }: Props) {
                                         namespace={ns.name}
                                         kind={wKind}
                                         onOpenPod={(podNs, podName) => openTab(`pod:${podNs}:${podName}`, podName)}
+                                        onOpenLogs={(podNs, podName) => {
+                                          openLogTab(podNs, podName, "");
+                                          loadPodDetail(podNs, podName);
+                                        }}
                                       />
                                     )}
                                   </div>
