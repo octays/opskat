@@ -6,6 +6,7 @@ import { K8sCancelTransfer, K8sPodFileDownload, K8sPodFileUpload } from "@client
 import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@opskat/ui";
 import { K8sSectionCard } from "./K8sSectionCard";
 import { errorMessage } from "@/lib/errorMessage";
+import { formatBytes, formatSpeed } from "@/lib/formatBytes";
 
 export interface K8sPodFilesPanelProps {
   assetId: number;
@@ -20,6 +21,7 @@ interface TransferView {
   status: "progress" | "done" | "error" | "cancelled";
   bytesDone: number;
   bytesTotal: number;
+  speed: number;
   error?: string;
 }
 
@@ -28,6 +30,7 @@ interface ProgressPayload {
   status?: string;
   bytesDone?: number;
   bytesTotal?: number;
+  speed?: number;
   error?: string;
 }
 
@@ -50,7 +53,7 @@ export function K8sPodFilesPanel({ assetId, namespace, podName, containers }: K8
   const [transfers, setTransfers] = useState<TransferView[]>([]);
 
   const track = useCallback((id: string, subject: string) => {
-    const initial: TransferView = { id, subject, status: "progress", bytesDone: 0, bytesTotal: 0 };
+    const initial: TransferView = { id, subject, status: "progress", bytesDone: 0, bytesTotal: 0, speed: 0 };
     setTransfers((prev) => [initial, ...prev].slice(0, 20));
     const eventName = `transfer:progress:${id}`;
     EventsOn(eventName, (p: ProgressPayload) => {
@@ -62,6 +65,7 @@ export function K8sPodFilesPanel({ assetId, namespace, podName, containers }: K8
                 status: (p.status as TransferView["status"]) || "progress",
                 bytesDone: p.bytesDone ?? tr.bytesDone,
                 bytesTotal: p.bytesTotal ?? tr.bytesTotal,
+                speed: p.speed ?? tr.speed,
                 error: p.error,
               }
             : tr
@@ -197,13 +201,15 @@ export function K8sPodFilesPanel({ assetId, namespace, podName, containers }: K8
                   <div className="flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs">
                     <span className="min-w-0 flex-1 truncate font-mono">{tr.subject}</span>
                     <span
-                      className={`w-28 shrink-0 text-right tabular-nums ${
+                      className={`shrink-0 whitespace-nowrap text-right tabular-nums ${
                         tr.status === "error" ? "text-destructive" : "text-muted-foreground"
                       }`}
                     >
                       {tr.status === "progress" && tr.bytesTotal > 0
-                        ? `${Math.round((tr.bytesDone / tr.bytesTotal) * 100)}%`
-                        : t(`asset.k8sTransferStatus.${tr.status}`)}
+                        ? `${Math.round((tr.bytesDone / tr.bytesTotal) * 100)}% · ${formatBytes(tr.bytesDone)} / ${formatBytes(tr.bytesTotal)}${tr.speed > 0 ? ` · ${formatSpeed(tr.speed)}` : ""}`
+                        : tr.status === "progress"
+                          ? `${formatBytes(tr.bytesDone)}${tr.speed > 0 ? ` · ${formatSpeed(tr.speed)}` : ""}`
+                          : t(`asset.k8sTransferStatus.${tr.status}`)}
                     </span>
                     {tr.status === "progress" ? (
                       <button
@@ -225,6 +231,19 @@ export function K8sPodFilesPanel({ assetId, namespace, podName, containers }: K8
                       </button>
                     )}
                   </div>
+                  {tr.status === "progress" && (
+                    /* 上传总量已知 → 确定性进度条；下载 tar 流总量未知 → 不确定滑动条 + 实时字节 */
+                    <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-muted">
+                      {tr.bytesTotal > 0 ? (
+                        <div
+                          className="h-full rounded-full bg-primary transition-[width] duration-300"
+                          style={{ width: `${Math.min(100, Math.round((tr.bytesDone / tr.bytesTotal) * 100))}%` }}
+                        />
+                      ) : (
+                        <div className="h-full w-1/3 rounded-full bg-primary animate-indeterminate-progress motion-reduce:w-full motion-reduce:animate-none" />
+                      )}
+                    </div>
+                  )}
                   {tr.status === "error" && tr.error && (
                     <p className="mt-1 break-all rounded-md border border-destructive/40 bg-destructive/5 px-2.5 py-1.5 text-[11px] leading-relaxed text-destructive">
                       {tr.error}
